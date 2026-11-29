@@ -21,9 +21,14 @@ alias pragma-validator='docker run --rm -it --env-file ./oracle-signer.env \
 ## 1. Requirements
 
 - A synced Starknet full node serving JSON-RPC 0.10 (Pathfinder or Juno), reachable from the container.
-- An active staker: not exiting, self-stake at least the pilot minimum (20,000 STRK).
+- An active staker: not exiting, with a self-stake of at least the pilot minimum:
+  - **Sepolia**: 1 STRK;
+  - **mainnet**: 20,000 STRK.
 - Docker with the compose plugin.
-- STRK for the oracle signer's gas. Keep at least 50 STRK on it.
+- STRK on the oracle signer for gas. A publisher spends about **140 STRK per day** on either network: fees are almost all L2 gas, priced the same on Sepolia and mainnet (about 30 gfri per L2 gas in November 2026). Measured on Sepolia from 2026-11-17 to 2026-11-20: 115 to 148 STRK per day, about 2.1 STRK per push of the 5 pairs, 2 pushes per hour on calm markets and up to 7 when prices move. The cost follows the L2 gas price.
+  - **Sepolia**: test STRK from the faucet. Fund the test length plus one day, for example 450 STRK for a 2-day test.
+  - **mainnet**: keep at least one week of gas, 1,000 STRK, and top up weekly.
+  - `preflight` fails below 50 STRK (`min_signer_balance_strk` in the config). The `ValidatorPublisherLowBalance` alert fires below 50 STRK, about 8 hours of pushes, and `ValidatorPublisherBalanceCritical` below 10 STRK.
 - An accurate clock (NTP). The oracle rejects entries with bad timestamps.
 
 ## 2. Keys
