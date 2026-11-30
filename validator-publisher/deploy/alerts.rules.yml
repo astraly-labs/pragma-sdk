@@ -32,21 +32,42 @@ groups:
           summary: "Registry status is {{ $labels.status }}, entries are rejected"
           description: "NOT_BOUND: run register and have the staker bind. EXITING / NOT_STAKER: the staker left staking. LOW_SELF_STAKE: top up the self-stake. KEY_REUSED: the oracle signer became the operational or reward address. SUSPENDED / PAUSED: contact Pragma."
 
+      # ~140 STRK/day at the default rhythm: 150 STRK is about a day of pushes.
       - alert: ValidatorPublisherLowBalance
-        expr: validator_publisher_signer_balance_strk < 50
+        expr: validator_publisher_signer_balance_strk < 150
         for: 15m
         labels:
           severity: warning
         annotations:
-          summary: "Oracle signer has {{ $value | humanize }} STRK left"
+          summary: "Oracle signer has {{ $value | humanize }} STRK left, about a day of pushes"
 
       - alert: ValidatorPublisherBalanceCritical
-        expr: validator_publisher_signer_balance_strk < 10
+        expr: validator_publisher_signer_balance_strk < 35
         for: 5m
         labels:
           severity: critical
         annotations:
-          summary: "Oracle signer has {{ $value | humanize }} STRK left, pushes will fail"
+          summary: "Oracle signer has {{ $value | humanize }} STRK left, about 6 hours of pushes"
+
+      # Follows the actual spend, so it also fires when gas spikes.
+      - alert: ValidatorPublisherBalanceRunningOut
+        expr: predict_linear(validator_publisher_signer_balance_strk[6h], 12 * 3600) < 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "At the current spend the oracle signer runs out within 12 hours"
+
+      # Pushes are never capped: a gas spike is when prices matter most.
+      # A push transaction costs ~2 STRK at today's gas prices.
+      - alert: ValidatorPublisherHighTxFee
+        expr: validator_publisher_last_tx_fee_strk > 7
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Last push transaction cost {{ $value | humanize }} STRK, over 3x the usual"
+          description: "Starknet gas is high. Publishing continues; check the signer balance and top up early."
 
       # This publisher still publishes what answered; the 4-market quorum is
       # counted on the feed, across operators (`pragma-validator feed-status`).

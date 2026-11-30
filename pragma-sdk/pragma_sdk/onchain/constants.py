@@ -37,6 +37,7 @@ RPC_URLS: Dict[Network, List[str]] = {
     ],
     # Cartridge stopped serving sepolia (410) by 2026-11-03.
     "sepolia": [
+        "https://sepolia.nodes.starknet.org/rpc/v0_10",
         "https://api.zan.top/starknet-sepolia/rpc/v0_10",
         "https://starknet-sepolia-rpc.publicnode.com",
         "https://free-rpc.nethermind.io/sepolia-juno/v0_10",

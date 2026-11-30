@@ -28,7 +28,8 @@ alias pragma-validator='docker run --rm -it --env-file ./oracle-signer.env \
 - STRK on the oracle signer for gas. A publisher spends about **140 STRK per day** on either network: fees are almost all L2 gas, priced the same on Sepolia and mainnet (about 30 gfri per L2 gas in November 2026). Measured on Sepolia from 2026-11-17 to 2026-11-20: 115 to 148 STRK per day, about 2.1 STRK per push of the 5 pairs, 2 pushes per hour on calm markets and up to 7 when prices move. The cost follows the L2 gas price.
   - **Sepolia**: test STRK from the faucet. Fund the test length plus one day, for example 450 STRK for a 2-day test.
   - **mainnet**: keep at least one week of gas, 1,000 STRK, and top up weekly.
-  - `preflight` fails below 50 STRK (`min_signer_balance_strk` in the config). The `ValidatorPublisherLowBalance` alert fires below 50 STRK, about 8 hours of pushes, and `ValidatorPublisherBalanceCritical` below 10 STRK.
+  - `preflight` fails below 150 STRK (`min_signer_balance_strk` in the config), about a day of pushes. Alerts: `ValidatorPublisherLowBalance` below 150 STRK, `ValidatorPublisherBalanceCritical` below 35 STRK (about 6 hours), and `ValidatorPublisherBalanceRunningOut` when the balance would reach zero within 12 hours at the current spend.
+  - Transaction fees are not capped: a push is never skipped because gas is expensive. `ValidatorPublisherHighTxFee` fires when a push transaction costs over 7 STRK, more than 3 times the usual.
 - An accurate clock (NTP). The oracle rejects entries with bad timestamps.
 
 ## 2. Keys
@@ -157,7 +158,7 @@ Rollback: put the previous digest back and run `docker compose up -d validator-p
 Changes per release:
 
 - **0.1.1**: `feed-status`, metric `validator_publisher_pair_sources{pair}`, alert `ValidatorPublisherLowSourceCoverage`. Reload `deploy/alerts.rules.yml`. No config change.
-- **0.1.2** (unreleased): `feed-status` counts only the sources that quote each pair, markets published by a strict majority of operators, and requires 3 operators. `validator_publisher_pair_sources{pair}` and `preflight` count the same sources. No config change.
+- **0.1.2** (unreleased): `feed-status` counts only the sources that quote each pair, markets published by a strict majority of operators, and requires 3 operators. `validator_publisher_pair_sources{pair}` and `preflight` count the same sources. The publisher only runs the fetchers of those markets, so DefiLlama and other non-market sources are no longer fetched. `feed-status` retries RPC errors and exits with 2 when it cannot read the feed. Metric `validator_publisher_last_tx_fee_strk`, alerts `ValidatorPublisherHighTxFee` and `ValidatorPublisherBalanceRunningOut`, balance alerts at 150 and 35 STRK: reload `deploy/alerts.rules.yml`. Config: `min_signer_balance_strk` now defaults to 150; files written by `init` before 0.1.2 contain `min_signer_balance_strk: 50`, set it to 150.
 
 ## 9. Rotate the oracle signer
 

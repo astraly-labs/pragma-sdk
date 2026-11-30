@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import sys
+import warnings
 
 from typing import List
 
@@ -8,6 +9,7 @@ import click
 import yaml
 
 from pragma_utils.logger import setup_logging
+from starknet_py.net.http_client import IncompatibleRPCVersionWarning
 
 from validator_publisher import __version__
 from validator_publisher.chain import PilotChain
@@ -21,6 +23,10 @@ from validator_publisher.preflight import (
     run_preflight,
 )
 from validator_publisher import feed, runner
+
+FEED_READ_ATTEMPTS = 3
+EXIT_NOT_VALID = 1
+EXIT_READ_ERROR = 2
 
 CONFIG_OPTION = click.option(
     "-c",
@@ -73,6 +79,12 @@ async def _send(client, call) -> int:
 def cli(log_level: str) -> None:
     """Pragma oracle publisher for Starknet validators."""
     setup_logging(logging.getLogger(), log_level)
+    # starknet-py expects one exact patch version; preflight checks JSON-RPC 0.10
+    warnings.filterwarnings(
+        "ignore",
+        message=r"RPC node with the url .* uses incompatible version 0\.10\.",
+        category=IncompatibleRPCVersionWarning,
+    )
 
 
 @cli.command()
@@ -98,8 +110,16 @@ def init(output, network, rpc_url, staker_address, oracle_signer_address, privat
         private_key=private_key,
     )
     data = config.model_dump(exclude={"contracts"})
-    with open(output, "x") as file:
-        yaml.safe_dump(data, file, sort_keys=False)
+    try:
+        with open(output, "x") as file:
+            yaml.safe_dump(data, file, sort_keys=False)
+    except FileExistsError:
+        raise click.ClickException(f"{output} already exists") from None
+    except PermissionError:
+        raise click.ClickException(
+            f"cannot write {output}: the container runs as uid 10001, "
+            "run `sudo chown 10001:10001 <config dir>` on the host"
+        ) from None
     click.echo(f"Wrote {output} (pairs: {', '.join(PILOT_PAIRS)})")
 
 
@@ -231,7 +251,11 @@ def status(config_file: str):
 def feed_status(
     network: str, rpc_url: str, pairs: List[str], max_age: int, min_operators: int
 ):
-    """The pilot feed as a consumer reads it: operator and market quorums, freshness."""
+    """
+    The pilot feed as a consumer reads it: operator and market quorums,
+    freshness. Exits 0 when every pair is VALID, 1 when one is not, 2 when
+    the feed could not be read.
+    """
     deployment = get_deployment(network)
     chain = PilotChain(
         rpc_url,
@@ -240,16 +264,22 @@ def feed_status(
         oracle=deployment.oracle,
     )
 
-    async def _run() -> bool:
-        all_valid = True
+    async def _read(pair: str) -> feed.FeedReading:
+        for attempt in range(FEED_READ_ATTEMPTS - 1):
+            try:
+                return await feed.read_pilot_feed(chain, pair, max_age, min_operators)
+            except Exception:
+                await asyncio.sleep(2**attempt)
+        return await feed.read_pilot_feed(chain, pair, max_age, min_operators)
+
+    async def _run() -> int:
+        code = 0
         for pair in pairs or PILOT_PAIRS:
             try:
-                reading = await feed.read_pilot_feed(
-                    chain, pair, max_age, min_operators
-                )
+                reading = await _read(pair)
             except Exception as e:
                 click.echo(f"{pair:<9} ERROR    {e}")
-                all_valid = False
+                code = EXIT_READ_ERROR
                 continue
             price = "-" if reading.price is None else f"{reading.price:.8g}"
             age = "-" if reading.newest_age_s is None else f"{reading.newest_age_s}s"
@@ -260,11 +290,11 @@ def feed_status(
                 f"minority {reading.minority_markets}  newest {age}  "
                 f"excluded {reading.excluded}"
             )
-            all_valid &= reading.status == feed.FeedStatus.VALID
-        return all_valid
+            if reading.status != feed.FeedStatus.VALID:
+                code = max(code, EXIT_NOT_VALID)
+        return code
 
-    if not asyncio.run(_run()):
-        sys.exit(1)
+    sys.exit(asyncio.run(_run()))
 
 
 @cli.command()

@@ -59,3 +59,7 @@ def test_no_healthy_rpc_raises(monkeypatch):
 
 def test_snf_node_is_the_preferred_mainnet_rpc():
     assert RPC_URLS["mainnet"][0] == "https://mainnet.nodes.starknet.org/rpc/v0_10"
+
+
+def test_snf_node_is_the_preferred_sepolia_rpc():
+    assert RPC_URLS["sepolia"][0] == "https://sepolia.nodes.starknet.org/rpc/v0_10"

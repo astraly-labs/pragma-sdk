@@ -52,7 +52,7 @@ class ValidatorConfig(BaseModel):
     time_difference: int = Field(default=1800, gt=0)
     price_deviation: float = Field(default=0.01, gt=0)
     health_port: int = 8080
-    min_signer_balance_strk: float = Field(default=50, ge=0)
+    min_signer_balance_strk: float = Field(default=150, ge=0)
     evm_rpc_urls: List[str] = Field(default_factory=list)
     contracts: Optional[ContractsOverride] = None
 
