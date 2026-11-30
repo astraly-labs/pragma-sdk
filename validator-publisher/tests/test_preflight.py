@@ -43,7 +43,7 @@ class FakeChain:
             syncing=False,
             block_timestamp=int(time.time()),
             deployed=True,
-            balance=100 * 10**18,
+            balance=450 * 10**18,
             staker=StakerInfo(REWARD, OPERATIONAL, None, 20_000 * 10**18),
             min_self_stake=20_000 * 10**18,
             status="ACTIVE",
