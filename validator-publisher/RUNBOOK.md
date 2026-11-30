@@ -6,8 +6,8 @@ Pragma prices for the validator publishing pilot. It signs with a dedicated
 published on-chain in shadow: no protocol reads them, they are compared with
 Pragma's production oracle.
 
-Current release: [`validator-publisher-v0.1.1`](https://github.com/astraly-labs/pragma-sdk/releases/tag/validator-publisher-v0.1.1), image
-`ghcr.io/astraly-labs/pragma-sdk/validator-publisher@sha256:ba9e4178a832615d66c4fd22df4832bb15d076e276c4f19e8d014926788e8a2d`.
+Current release: [`validator-publisher-v0.1.2`](https://github.com/astraly-labs/pragma-sdk/releases/tag/validator-publisher-v0.1.2), image
+`ghcr.io/astraly-labs/pragma-sdk/validator-publisher@sha256:1fcf47e4b25569c5228652faeca4e62db21599f63c032f8939fc3d7510089c9a`.
 Verify it before the first run (section 8, step 1).
 
 Commands below use the image; `pragma-validator` is its entrypoint:
@@ -15,7 +15,7 @@ Commands below use the image; `pragma-validator` is its entrypoint:
 ```bash
 alias pragma-validator='docker run --rm -it --env-file ./oracle-signer.env \
   -v "$PWD/validator-publisher:/config" --network pathfinder_net \
-  ghcr.io/astraly-labs/pragma-sdk/validator-publisher@sha256:ba9e4178a832615d66c4fd22df4832bb15d076e276c4f19e8d014926788e8a2d'
+  ghcr.io/astraly-labs/pragma-sdk/validator-publisher@sha256:1fcf47e4b25569c5228652faeca4e62db21599f63c032f8939fc3d7510089c9a'
 ```
 
 `--network pathfinder_net` puts the container on your node's Docker network, so `rpc_url` can name the node container (`http://pathfinder:9545/rpc/v0_10`). Use your node's network name. If the node is not a container on this host, see [Remote RPC](#remote-rpc).
@@ -209,7 +209,7 @@ Rollback: put the previous digest back and run `docker compose up -d validator-p
 Changes per release:
 
 - **0.1.1**: `feed-status`, metric `validator_publisher_pair_sources{pair}`, alert `ValidatorPublisherLowSourceCoverage`. Reload `deploy/alerts.rules.yml`. No config change.
-- **0.1.2** (unreleased): `feed-status` counts only the sources that quote each pair, markets published by a strict majority of operators, and requires 3 operators. `validator_publisher_pair_sources{pair}` and `preflight` count the same sources. The publisher only runs the fetchers of those markets, so DefiLlama and other non-market sources are no longer fetched. `feed-status` retries RPC errors and exits with 2 when it cannot read the feed. Metric `validator_publisher_last_tx_fee_strk`, alerts `ValidatorPublisherHighTxFee` and `ValidatorPublisherBalanceRunningOut`, balance alerts at 150 and 35 STRK: reload `deploy/alerts.rules.yml`. Config: `min_signer_balance_strk` now defaults to 150; files written by `init` before 0.1.2 contain `min_signer_balance_strk: 50`, set it to 150.
+- **0.1.2**: `feed-status` counts only the sources that quote each pair, markets published by a strict majority of operators, and requires 3 operators. `validator_publisher_pair_sources{pair}` and `preflight` count the same sources. The publisher only runs the fetchers of those markets, so DefiLlama and other non-market sources are no longer fetched. `feed-status` retries RPC errors and exits with 2 when it cannot read the feed. Metric `validator_publisher_last_tx_fee_strk`, alerts `ValidatorPublisherHighTxFee` and `ValidatorPublisherBalanceRunningOut`, balance alerts at 150 and 35 STRK: reload `deploy/alerts.rules.yml`. Config: `min_signer_balance_strk` now defaults to 150; files written by `init` before 0.1.2 contain `min_signer_balance_strk: 50`, set it to 150.
 
 ## 9. Rotate the oracle signer
 
