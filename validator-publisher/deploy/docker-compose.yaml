@@ -22,6 +22,8 @@ services:
     # Same network as the node, so rpc_url can be:
     #   Pathfinder: http://pathfinder:9545/rpc/v0_10
     #   Juno:       http://juno:6060/v0_10
+    # Node on another host: remove this block and the one at the bottom, and
+    # set rpc_url to the node's URL (RUNBOOK section 6, Remote RPC).
     networks:
       - node
     # ~125 MiB measured with the 5 pilot pairs
