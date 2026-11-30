@@ -18,11 +18,15 @@ alias pragma-validator='docker run --rm -it --env-file ./oracle-signer.env \
   ghcr.io/astraly-labs/pragma-sdk/validator-publisher@sha256:ba9e4178a832615d66c4fd22df4832bb15d076e276c4f19e8d014926788e8a2d'
 ```
 
+`--network pathfinder_net` puts the container on your node's Docker network, so `rpc_url` can name the node container (`http://pathfinder:9545/rpc/v0_10`). Use your node's network name. If the node is not a container on this host, see [Remote RPC](#remote-rpc).
+
 ## 1. Requirements
 
 - A synced Starknet full node serving JSON-RPC 0.10 (Pathfinder or Juno), reachable from the container.
+  - **mainnet**: your own node. Every Starknet read, on-chain price sources included, goes through it, and the publisher never falls back to a public RPC. A shared endpoint would make every operator fail or read the same wrong value at once.
+  - **Sepolia**: your node, or a public endpoint such as the Starknet Foundation's `https://sepolia.nodes.starknet.org/rpc/v0_10`. Public endpoints rate-limit, so expect occasional timeouts.
 - An active staker: not exiting, with a self-stake of at least the pilot minimum:
-  - **Sepolia**: 1 STRK;
+  - **Sepolia**: 1 STRK. No Sepolia staker yet? See [section 13](#13-sepolia-create-a-test-staker);
   - **mainnet**: 20,000 STRK.
 - Docker with the compose plugin.
 - STRK on the oracle signer for gas. A publisher spends about **140 STRK per day** on either network: fees are almost all L2 gas, priced the same on Sepolia and mainnet (about 30 gfri per L2 gas in November 2026). Measured on Sepolia from 2026-11-17 to 2026-11-20: 115 to 148 STRK per day, about 2.1 STRK per push of the 5 pairs, 2 pushes per hour on calm markets and up to 7 when prices move. The cost follows the L2 gas price.
@@ -40,21 +44,39 @@ Starknet staking separates the staker (cold), reward (cold) and operational (hot
 - It only needs to sign `publish_data_entries` on the pilot oracle and hold STRK for gas.
 - The staker key never goes on the publisher host. Registration only asks the staker to sign one transaction from its usual wallet.
 
-Create the oracle signer with a plain Stark signature account, for example with starkli and an OpenZeppelin account:
+Create the oracle signer as an OpenZeppelin account, with starkli or sncast.
+
+starkli:
 
 ```bash
 starkli signer keystore new oracle-signer.keystore.json
 starkli account oz init oracle-signer.account.json --keystore oracle-signer.keystore.json
 # send STRK to the address printed above, then:
-starkli account deploy oracle-signer.account.json --keystore oracle-signer.keystore.json
+starkli account deploy oracle-signer.account.json --keystore oracle-signer.keystore.json --rpc <node rpc>
+# private key for oracle-signer.env (step 3):
+starkli signer keystore inspect-private oracle-signer.keystore.json --raw
 ```
 
-Accounts with a guardian or a hardware signer cannot be used: the publisher signs every transaction itself.
+sncast:
+
+```bash
+sncast account create --type oz --name oracle-signer --url <node rpc>
+# send STRK to the address printed above, then:
+sncast account deploy --name oracle-signer --url <node rpc>
+# private key for oracle-signer.env (step 3), "alpha-mainnet" on mainnet:
+jq -r '."alpha-sepolia"."oracle-signer".private_key' ~/.starknet_accounts/starknet_open_zeppelin_accounts.json
+```
+
+Instead of the raw key, the publisher can also read the starkli keystore (`keystore:PATH:PASSWORD`, step 3).
+
+Accounts with a guardian or a hardware signer cannot be used: the publisher signs every transaction itself with one Stark key. Argent and Braavos accounts are not tested with the publisher: use an OpenZeppelin account.
 
 ## 3. Configure
 
+The container runs as uid 10001 and writes the config into `./validator-publisher`, so give it that directory:
+
 ```bash
-mkdir validator-publisher
+mkdir validator-publisher && sudo chown 10001:10001 validator-publisher
 pragma-validator init -o /config/validator-publisher.yaml \
   --network sepolia \
   --rpc-url http://pathfinder:9545/rpc/v0_10 \
@@ -94,11 +116,22 @@ pragma-validator register -c /config/validator-publisher.yaml
 ```
 
 1. The command sends `declare_oracle_signer(staker)` from the oracle signer.
-2. It prints the call the **staker** must sign: `bind_oracle_signer(<oracle signer>)` on the ValidatorRegistry. Sign it from the staker wallet, for example:
+2. It prints the call the **staker** must sign: `bind_oracle_signer(<oracle signer>)` on the ValidatorRegistry. ValidatorRegistry addresses:
+   - **Sepolia**: `0x056f2c0121bbd89983de8e6a300966115c7b7692a1ba38546d6cc2036b92ab58`;
+   - **mainnet**: not deployed yet, published with the mainnet release.
+
+   Sign it from the staker wallet, for example:
 
    ```bash
    starkli invoke <registry> bind_oracle_signer <oracle signer> \
      --account staker.account.json --keystore staker.keystore.json --rpc <node rpc>
+   ```
+
+   or:
+
+   ```bash
+   sncast --account staker invoke --url <node rpc> \
+     --contract-address <registry> --function bind_oracle_signer --calldata <oracle signer>
    ```
 
 3. Run `preflight` again: registration must be `active`.
@@ -115,6 +148,12 @@ pragma-validator status -c /config/validator-publisher.yaml
 ```
 
 The first push happens within a minute: a new publisher has no entries yet. Afterwards it pushes when its own entries are older than `time_difference` (1800 s) or deviate more than `price_deviation` (1%).
+
+`/ready` returns 503 with `"state": "warming_up"` until the container's first push. That takes about a minute on a new publisher. After a restart it can take up to `time_difference` (30 minutes): the publisher does not push again while its entries on-chain are fresh. Once it has pushed, `/ready` returns 503 `stale` after 3660 s without a push.
+
+### Remote RPC
+
+When the node is not a container on the same host, drop `--network pathfinder_net` from the alias and the `networks:` blocks from `deploy/docker-compose.yaml`, and set `rpc_url` to the node's URL. Remote RPC is for Sepolia, or for your own node on another host: on mainnet, `rpc_url` must be your node (section 1).
 
 ## 7. Monitoring
 
@@ -137,18 +176,30 @@ The first push happens within a minute: a new publisher has no entries yet. Afte
   - `minority`: markets dropped because fewer operators publish them;
   - `excluded`: entries of operators that are not `ACTIVE`, or on sources the registry does not allow or that do not quote the pair.
 
-  A pair is `VALID` only with at least 3 operators and 4 markets. The source of an entry is a name its operator writes and the chain cannot check, so these rules stop one operator from adding markets of its own. A revoked operator drops out at once. The command exits with 1 if any pair is not `VALID`. `--min-operators 1` reads a test deployment with a single operator.
+  A pair is `VALID` only with at least 3 operators and 4 markets. The source of an entry is a name its operator writes and the chain cannot check, so these rules stop one operator from adding markets of its own. A revoked operator drops out at once. `--min-operators 1` reads a test deployment with a single operator.
+
+  Exit codes: 0 when every pair is `VALID`, 1 when one is not, 2 when the feed cannot be read. From 0.1.2, RPC errors are retried 3 times before exit 2; 0.1.1 exits with 1 on any error. `feed-status` only reads, so any RPC of the network works, for example the Starknet Foundation's `https://mainnet.nodes.starknet.org/rpc/v0_10` or `https://sepolia.nodes.starknet.org/rpc/v0_10`.
 - Keep ports 8080 (publisher), 3000, 9090 and the node's RPC off the public internet.
 
 ## 8. Upgrade and rollback
 
 Releases are tagged `validator-publisher-vX.Y.Z`. Each image is signed (cosign, keyless), with an SBOM and build provenance. Rollouts are staged: Pragma's validator first, then waves of operators. Upgrade when your wave is announced.
 
-1. Verify the new image with the `cosign verify` command in the release notes. Without cosign, the GitHub CLI checks the build provenance:
+1. Verify the new image's signature:
 
    ```bash
-   gh attestation verify oci://ghcr.io/astraly-labs/pragma-sdk/validator-publisher@<digest> --repo astraly-labs/pragma-sdk
+   cosign verify ghcr.io/astraly-labs/pragma-sdk/validator-publisher@<digest> \
+     --certificate-identity-regexp '^https://github.com/astraly-labs/pragma-sdk/.github/workflows/validator-publisher-release.yml@refs/tags/validator-publisher-v' \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com
    ```
+
+   It prints the verified claims and exits with 0. Without cosign, the GitHub CLI checks the build provenance:
+
+   ```bash
+   gh attestation verify oci://ghcr.io/astraly-labs/pragma-sdk/validator-publisher@<digest> --repo astraly-labs/pragma-sdk && echo verified
+   ```
+
+   Success is exit code 0. Outside an interactive terminal `gh` prints nothing on success, hence the `echo`.
 2. Run `preflight` with the new image.
 3. Replace the digest in your compose file and run `docker compose up -d validator-publisher`.
 4. Check `/ready` and `status`.
@@ -198,3 +249,26 @@ Run `revoke`, stop the container, and move the STRK left on the oracle signer.
 - **`<pair> sources`**: fewer than 4 allowed sources answered. Check outbound HTTPS from the host.
 - **`only N allowed source(s) answered` in the logs, `ValidatorPublisherLowSourceCoverage` alert**: your publisher still publishes the sources that answered. The 4-market quorum applies to the feed, across all operators, not to each publisher. Check outbound HTTPS from the host and the fetcher logs. If the same source is missing for every operator, that is a shared upstream failure: report it to Pragma.
 - **`feedback loop`**: never expected. Report it to Pragma with the logs.
+- **`init`: `PermissionError`**: the config directory is not writable by uid 10001. Run `sudo chown 10001:10001 validator-publisher` (step 3).
+- **`IncompatibleRPCVersionWarning ... Expected version: 0.10.2`** (0.1.1): harmless with any 0.10.x node. 0.1.2 no longer prints it.
+- **`whitelist: not allowed by the registry, will not be published: DEFILLAMA`** (0.1.1): harmless. DefiLlama is an aggregator, not a market, so the pilot does not count it. 0.1.2 no longer fetches it.
+- **`/ready` 503 `warming_up`**: no push yet since the container started. See section 6.
+
+## 13. Sepolia: create a test staker
+
+To test on Sepolia without a staker, stake test STRK from a new account. That account is the staker, and its address is your `staker_address`. Sepolia staking contract: `0x03745ab04a431fc02871a139be6b93d9260b0ff3e779ad9c8b377183b23109f1`. STRK token: `0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d`.
+
+1. Create and deploy an OpenZeppelin account for the staker, and another for the operational address (step 2's commands). Neither can be the oracle signer. For a test, the reward address can be the staker itself.
+2. Fund the staker with at least the stake plus gas from the faucet.
+3. Approve, then stake 1 STRK (`1000000000000000000`, the Sepolia minimum). `stake` takes the reward address, the operational address and the amount:
+
+   ```bash
+   sncast --account staker invoke --url <node rpc> \
+     --contract-address <STRK token> --function approve \
+     --calldata <staking contract> 1000000000000000000 0
+   sncast --account staker invoke --url <node rpc> \
+     --contract-address <staking contract> --function stake \
+     --calldata <reward address> <operational address> 1000000000000000000
+   ```
+
+The registry reads the staking contract directly: the staker counts as soon as the `stake` transaction is accepted. There is no waiting period. Then continue with step 3; `preflight` must show `staker` and `self stake` ok.
