@@ -1,0 +1,79 @@
+# promtool test rules deploy/alerts.tests.yml
+rule_files:
+  - alerts.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: validator_publisher_build_info{version="0.1.3"}
+        values: "1x30"
+    alert_rule_test:
+      # no balance read yet: no false balance alert, but the blind spot shows
+      - eval_time: 20m
+        alertname: ValidatorPublisherLowBalance
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ValidatorPublisherBalanceCritical
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ValidatorPublisherBalanceUnknown
+        exp_alerts:
+          - exp_annotations:
+              summary: "The oracle signer balance has not been read since the publisher started"
+
+  - interval: 1m
+    input_series:
+      - series: validator_publisher_build_info{version="0.1.3"}
+        values: "1x30"
+      - series: validator_publisher_signer_balance_strk
+        values: "100x30"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ValidatorPublisherLowBalance
+        exp_alerts:
+          - exp_annotations:
+              summary: "Oracle signer has 100 STRK left, about a day of pushes"
+      - eval_time: 20m
+        alertname: ValidatorPublisherBalanceCritical
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ValidatorPublisherBalanceUnknown
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: validator_publisher_tx_failures_total{reason="reverted"}
+        values: "0 1 2 3 4 5"
+      - series: validator_publisher_tx_fee_unread_total
+        values: "0 1 2 3 4 5"
+      - series: validator_publisher_tx_fee_strk_total
+        values: "0 2 4 6 8 10"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ValidatorPublisherTxFailures
+        exp_alerts:
+          - exp_labels:
+              reason: reverted
+            exp_annotations:
+              summary: "5 failed pushes in 30 minutes (reverted)"
+              description: "submit: the transaction never reached the chain (node, nonce, balance). reverted / not_received / acceptance: check the transaction in the logs."
+      - eval_time: 5m
+        alertname: ValidatorPublisherTxFeeUnread
+        exp_alerts:
+          - exp_annotations:
+              summary: "The fee of 5 push transactions could not be read in the last hour"
+              description: "Receipts are read from your node; check it. The fee alerts are blind meanwhile."
+
+  - interval: 1m
+    input_series:
+      - series: validator_publisher_status_refresh_failures_total
+        values: "0+1x20"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ValidatorPublisherStatusStale
+        exp_alerts:
+          - exp_annotations:
+              summary: "Registry status and signer balance reads keep failing"
+              description: "The status and balance metrics show their last read; check the node."

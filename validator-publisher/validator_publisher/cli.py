@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 import sys
 import warnings
 
@@ -7,6 +8,8 @@ from typing import List
 
 import click
 import yaml
+
+from pydantic import ValidationError
 
 from pragma_utils.logger import setup_logging
 from starknet_py.net.http_client import IncompatibleRPCVersionWarning
@@ -18,9 +21,11 @@ from validator_publisher.deployments import PILOT_PAIRS, get_deployment
 from validator_publisher.preflight import (
     Check,
     blocking_failures,
+    check_signature,
     check_signer,
     check_staker,
     run_preflight,
+    signer_deployed,
 )
 from validator_publisher import feed, runner
 
@@ -38,10 +43,19 @@ CONFIG_OPTION = click.option(
 
 
 def _load(config_file: str) -> ValidatorConfig:
+    # never echo the file's values: they include the signer key reference
     try:
         return ValidatorConfig.from_yaml(config_file)
-    except Exception as e:
-        raise click.ClickException(f"invalid config {config_file}: {e}")
+    except ValidationError as e:
+        problems = "; ".join(
+            f"{'.'.join(map(str, error['loc'])) or 'config'}: {error['msg']}"
+            for error in e.errors(include_input=False, include_url=False)
+        )
+        raise click.ClickException(f"invalid config {config_file}: {problems}")
+    except yaml.YAMLError as e:
+        mark = getattr(e, "problem_mark", None)
+        where = f" at line {mark.line + 1}" if mark else ""
+        raise click.ClickException(f"invalid YAML in {config_file}{where}")
 
 
 def _print_checks(checks: List[Check]) -> None:
@@ -111,7 +125,8 @@ def init(output, network, rpc_url, staker_address, oracle_signer_address, privat
     )
     data = config.model_dump(exclude={"contracts"})
     try:
-        with open(output, "x") as file:
+        fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as file:
             yaml.safe_dump(data, file, sort_keys=False)
     except FileExistsError:
         raise click.ClickException(f"{output} already exists") from None
@@ -132,10 +147,11 @@ def preflight(config_file: str, skip_fetch: bool):
 
     async def _run():
         chain = runner.build_chain(config)
+        account = runner.build_onchain_client(config).account
         fetcher_client = (
             None if skip_fetch else await runner.build_fetcher_client(config)
         )
-        return await run_preflight(config, chain, fetcher_client)
+        return await run_preflight(config, chain, fetcher_client, account)
 
     checks = asyncio.run(_run())
     _print_checks(checks)
@@ -153,7 +169,10 @@ def register(config_file: str):
 
     async def _run():
         chain = runner.build_chain(config)
+        client = runner.build_onchain_client(config)
         checks = await check_signer(config, chain) + await check_staker(config, chain)
+        if signer_deployed(checks):
+            checks += await check_signature(config, client.account)
         _print_checks(checks)
         if blocking_failures(checks):
             raise click.ClickException("fix the checks above before registering")
@@ -161,7 +180,6 @@ def register(config_file: str):
             click.echo("Already registered.")
             return
         if await chain.declared_staker(signer) != staker:
-            client = runner.build_onchain_client(config)
             tx = await _send(client, chain.declare_call(staker))
             click.echo(f"Declared the oracle signer for {hex(staker)} (tx {hex(tx)})")
         _print_bind_instructions(config, chain, signer)
@@ -187,11 +205,13 @@ def rotate(config_file: str, new_signer_address: str, new_private_key: str):
 
     async def _run():
         chain = runner.build_chain(rotated)
+        client = runner.build_onchain_client(rotated)
         checks = await check_signer(rotated, chain) + await check_staker(rotated, chain)
+        if signer_deployed(checks):
+            checks += await check_signature(rotated, client.account)
         _print_checks(checks)
         if blocking_failures(checks):
             raise click.ClickException("fix the checks above before rotating")
-        client = runner.build_onchain_client(rotated)
         tx = await _send(client, chain.declare_call(staker))
         click.echo(f"Declared {hex(signer)} for {hex(staker)} (tx {hex(tx)})")
         _print_bind_instructions(rotated, chain, signer)
@@ -241,20 +261,27 @@ def status(config_file: str):
 @click.option("--network", type=click.Choice(["mainnet", "sepolia"]), required=True)
 @click.option("--rpc-url", required=True, help="JSON-RPC 0.10 URL.")
 @click.option("--pair", "pairs", multiple=True, help="Default: every pilot pair.")
-@click.option("--max-age", default=feed.MAX_ENTRY_AGE_S, show_default=True)
 @click.option(
-    "--min-operators",
-    default=feed.MIN_OPERATORS_PER_PAIR,
+    "--max-age",
+    default=feed.MAX_ENTRY_AGE_S,
     show_default=True,
-    help="Lower it only to test with fewer operators.",
+    type=click.IntRange(60, feed.MAX_ENTRY_AGE_S),
+    help="Seconds after which an entry no longer counts.",
+)
+@click.option(
+    "--min-voters",
+    default=feed.MIN_VOTERS_PER_PAIR,
+    show_default=True,
+    type=click.IntRange(min=1),
+    help="Lower it only to test with fewer operators: the reading is then never valid.",
 )
 def feed_status(
-    network: str, rpc_url: str, pairs: List[str], max_age: int, min_operators: int
+    network: str, rpc_url: str, pairs: List[str], max_age: int, min_voters: int
 ):
     """
-    The pilot feed as a consumer reads it: operator and market quorums,
-    freshness. Exits 0 when every pair is VALID, 1 when one is not, 2 when
-    the feed could not be read.
+    The pilot feed as a consumer reads it: one vote per approved operator,
+    voter quorum, freshness. Exits 0 when every pair is VALID, 1 when one is
+    not (or in test mode), 2 when the feed could not be read.
     """
     deployment = get_deployment(network)
     chain = PilotChain(
@@ -263,17 +290,23 @@ def feed_status(
         registry=deployment.validator_registry,
         oracle=deployment.oracle,
     )
+    test_mode = min_voters < feed.MIN_VOTERS_PER_PAIR
+    if test_mode:
+        click.echo(
+            f"TEST MODE: {min_voters} voter(s) accepted instead of "
+            f"{feed.MIN_VOTERS_PER_PAIR}, this is not a valid reading of the feed"
+        )
 
     async def _read(pair: str) -> feed.FeedReading:
         for attempt in range(FEED_READ_ATTEMPTS - 1):
             try:
-                return await feed.read_pilot_feed(chain, pair, max_age, min_operators)
+                return await feed.read_pilot_feed(chain, pair, max_age, min_voters)
             except Exception:
                 await asyncio.sleep(2**attempt)
-        return await feed.read_pilot_feed(chain, pair, max_age, min_operators)
+        return await feed.read_pilot_feed(chain, pair, max_age, min_voters)
 
     async def _run() -> int:
-        code = 0
+        code = EXIT_NOT_VALID if test_mode else 0
         for pair in pairs or PILOT_PAIRS:
             try:
                 reading = await _read(pair)
@@ -285,10 +318,10 @@ def feed_status(
             age = "-" if reading.newest_age_s is None else f"{reading.newest_age_s}s"
             reason = f" ({reading.withheld_reason})" if reading.withheld_reason else ""
             click.echo(
-                f"{pair:<9} {reading.status + reason:<20} price {price:<12} "
-                f"operators {reading.publishers}  markets {reading.markets}  "
-                f"minority {reading.minority_markets}  newest {age}  "
-                f"excluded {reading.excluded}"
+                f"{pair:<9} {reading.status + reason:<18} price {price:<12} "
+                f"voters {reading.voters}  markets {reading.markets}  "
+                f"non-voting {reading.non_voting}  newest {age}  "
+                f"unapproved {reading.unapproved}  excluded {reading.excluded}"
             )
             if reading.status != feed.FeedStatus.VALID:
                 code = max(code, EXIT_NOT_VALID)

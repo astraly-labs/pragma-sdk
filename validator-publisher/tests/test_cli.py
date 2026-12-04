@@ -1,3 +1,5 @@
+import os
+import stat
 import warnings
 
 from unittest.mock import AsyncMock, patch
@@ -31,7 +33,7 @@ INIT_ARGS = [
 
 
 def _reading(status):
-    return feed.FeedReading("BTC/USD", status, 100.0, 4, 3, 10)
+    return feed.FeedReading("BTC/USD", status, 100.0, 3, 4, 10)
 
 
 @pytest.fixture(autouse=True)
@@ -69,7 +71,7 @@ def test_feed_status_exits_2_when_the_feed_cannot_be_read():
 
 
 def test_init_explains_a_config_dir_it_cannot_write(tmp_path):
-    with patch("builtins.open", side_effect=PermissionError(13, "denied")):
+    with patch.object(cli.os, "open", side_effect=PermissionError(13, "denied")):
         result = CliRunner().invoke(
             cli.cli, ["init", "-o", str(tmp_path / "c.yaml"), *INIT_ARGS]
         )
@@ -83,6 +85,53 @@ def test_init_does_not_overwrite(tmp_path):
     result = CliRunner().invoke(cli.cli, ["init", "-o", str(output), *INIT_ARGS])
     assert result.exit_code == 1
     assert "already exists" in result.output
+
+
+def test_init_writes_a_config_only_the_owner_reads(tmp_path):
+    output = tmp_path / "c.yaml"
+    result = CliRunner().invoke(cli.cli, ["init", "-o", str(output), *INIT_ARGS])
+    assert result.exit_code == 0, result.output
+    assert stat.S_IMODE(os.stat(output).st_mode) == 0o600
+
+
+def test_invalid_config_never_echoes_its_values(tmp_path):
+    secret = "plainsecretvalue0123456789abcdef"
+    path = tmp_path / "c.yaml"
+    path.write_text(
+        "schema_version: 1\nnetwork: sepolia\nrpc_url: http://node\n"
+        "staker_address: 0x1\noracle_signer_address: 0x2\n"
+        f"private_key: {secret}\n"
+    )
+    result = CliRunner().invoke(cli.cli, ["status", "-c", str(path)])
+    assert result.exit_code == 1
+    assert "private_key" in result.output
+    assert secret[:6] not in result.output
+
+
+def test_invalid_yaml_never_echoes_its_lines(tmp_path):
+    path = tmp_path / "c.yaml"
+    path.write_text("private_key: plain:abc: [unclosed\n")
+    result = CliRunner().invoke(cli.cli, ["status", "-c", str(path)])
+    assert result.exit_code == 1
+    assert "invalid YAML" in result.output
+    assert "abc" not in result.output
+
+
+def test_feed_status_test_mode_is_never_valid():
+    read = AsyncMock(return_value=_reading(feed.FeedStatus.VALID))
+    with patch.object(cli.feed, "read_pilot_feed", read):
+        result = CliRunner().invoke(cli.cli, [*FEED_ARGS, "--min-voters", "1"])
+    assert result.exit_code == cli.EXIT_NOT_VALID
+    assert "TEST MODE" in result.output
+
+
+@pytest.mark.parametrize(
+    "option", [["--min-voters", "0"], ["--max-age", "59"], ["--max-age", "3600"]]
+)
+def test_feed_status_refuses_out_of_range_options(option):
+    result = CliRunner().invoke(cli.cli, [*FEED_ARGS, *option])
+    assert result.exit_code == 2
+    assert "Invalid value" in result.output
 
 
 def _warn_with(version):

@@ -1,9 +1,9 @@
 """
 Source coverage of this publisher: how many sources allowed by the registry,
-among those the feed counts for the pair, answered in each poll. Every source that answered is published. The quorum of
-MIN_SOURCES_PER_PAIR is counted on the feed, in markets across all operators
-(see `validator_publisher.feed`), never per publisher: withholding here would
-turn one source outage shared by every operator into a stale feed.
+among those the feed counts for the pair, answered in each poll. Every source
+that answered is published. The feed counts this operator's vote on a pair
+only with MIN_SOURCES_PER_PAIR of these markets (see `validator_publisher.feed`);
+the metric shows when it falls below.
 """
 
 import asyncio

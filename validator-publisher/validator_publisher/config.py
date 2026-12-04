@@ -1,4 +1,6 @@
-from typing import List, Literal, Optional
+import logging
+
+from typing import Any, List, Literal, Optional
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -10,6 +12,8 @@ from validator_publisher.deployments import (
     PilotDeployment,
     get_deployment,
 )
+
+logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
 SUPPORTED_SCHEMA_VERSIONS = (1,)
@@ -53,8 +57,17 @@ class ValidatorConfig(BaseModel):
     price_deviation: float = Field(default=0.01, gt=0)
     health_port: int = 8080
     min_signer_balance_strk: float = Field(default=150, ge=0)
-    evm_rpc_urls: List[str] = Field(default_factory=list)
     contracts: Optional[ContractsOverride] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _dropped_fields(cls, data: Any) -> Any:
+        # written by `init` up to 0.1.2; no pilot market reads an EVM chain
+        if isinstance(data, dict) and "evm_rpc_urls" in data:
+            data = dict(data)
+            if data.pop("evm_rpc_urls"):
+                logger.warning("evm_rpc_urls is no longer used, remove it")
+        return data
 
     @field_validator("schema_version")
     @classmethod
@@ -104,6 +117,14 @@ class ValidatorConfig(BaseModel):
     def _key_separation(self) -> "ValidatorConfig":
         if self.oracle_signer_address == self.staker_address:
             raise ValueError("the oracle signer must not be the staker address")
+        return self
+
+    @model_validator(mode="after")
+    def _release_contracts_on_mainnet(self) -> "ValidatorConfig":
+        if self.contracts is not None and self.network == "mainnet":
+            raise ValueError(
+                "contracts cannot be overridden on mainnet, the release pins them"
+            )
         return self
 
     @classmethod

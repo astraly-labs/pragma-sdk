@@ -2,23 +2,21 @@
 The pilot feed as a consumer must read it. The pilot Oracle runs the
 production class unchanged: it returns a median whatever the number of
 sources, and only drops entries an hour older than the newest one. So the
-section B rules are applied on this read path, the one the comparator and any
-consumer of the pilot use:
+read path rules (SPEC §5.5) are applied here, the reading the comparator and
+any consumer of the pilot use:
 
-- only entries of operators the registry holds ACTIVE, on sources it allows
-  and that quote the pair (`PAIR_SOURCES`), count: the Oracle checks the
-  registry when an entry is published, not when it is read, so a revoked
-  operator's last entries would otherwise stay in the median for up to an
-  hour;
-- the source of an entry is a label its publisher writes, which nothing
-  verifies. A market counts only when a strict majority of the operators
-  with a fresh entry on the pair publish it: one operator cannot add markets
-  of its own, nor own a market the others do not fetch;
-- below MIN_OPERATORS_PER_PAIR operators, or MIN_SOURCES_PER_PAIR markets,
-  no new value is given (WITHHELD);
+- only entries of operators Pragma approved and the registry holds ACTIVE,
+  on sources it allows and that quote the pair (`PAIR_SOURCES`), count: the
+  Oracle checks the registry when an entry is published, not when it is
+  read, so a revoked operator's last entries would otherwise stay in the
+  median for up to an hour;
+- one vote per operator: the median of its own fresh markets, when it has at
+  least MIN_SOURCES_PER_PAIR of them. The source of an entry is a label its
+  publisher writes, which nothing verifies: made-up labels only help reach
+  that bar and never give a second vote;
+- the value is the median of the votes, given only with MIN_VOTERS_PER_PAIR
+  voters (WITHHELD otherwise);
 - with no fresh entry at all the feed is STALE.
-
-Operator and market counts are reported separately.
 """
 
 import collections
@@ -26,16 +24,16 @@ import statistics
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Dict, List, Optional, Set
+from typing import Dict, FrozenSet, List, Optional, Set
 
 from validator_publisher.chain import OracleSpotEntry, PilotChain
-from validator_publisher.deployments import pair_sources
+from validator_publisher.deployments import approved_operators, pair_sources
 from validator_publisher.source_coverage import MIN_SOURCES_PER_PAIR
 
 # Operators push at least every time_difference (1800 s by default); the
 # margin covers the listener poll and the transaction inclusion.
 MAX_ENTRY_AGE_S = 2400
-MIN_OPERATORS_PER_PAIR = 3
+MIN_VOTERS_PER_PAIR = 3
 STATUS_ACTIVE = "ACTIVE"
 
 
@@ -46,8 +44,7 @@ class FeedStatus(StrEnum):
 
 
 class WithheldReason(StrEnum):
-    OPERATORS = "operators"
-    MARKETS = "markets"
+    VOTERS = "voters"
 
 
 @dataclass(frozen=True)
@@ -55,13 +52,15 @@ class FeedReading:
     pair: str
     status: FeedStatus
     price: Optional[float]
+    voters: int
     markets: int
-    publishers: int
     newest_age_s: Optional[int]
+    # approved operators with fresh entries on too few markets to vote
+    non_voting: int = 0
+    # entries of operators Pragma has not approved
+    unapproved: int = 0
     # entries of inactive operators, disallowed sources or sources off the pair
     excluded: int = 0
-    # markets with fresh entries from no strict majority of the operators
-    minority_markets: int = 0
     withheld_reason: Optional[WithheldReason] = None
 
 
@@ -71,57 +70,55 @@ def read_feed(
     now: int,
     decimals: int,
     active_publishers: Set[int],
+    approved_publishers: FrozenSet[int],
     allowed_sources: Set[int],
     max_age_s: int = MAX_ENTRY_AGE_S,
     min_markets: int = MIN_SOURCES_PER_PAIR,
-    min_operators: int = MIN_OPERATORS_PER_PAIR,
+    min_voters: int = MIN_VOTERS_PER_PAIR,
 ) -> FeedReading:
+    approved = [e for e in entries if e.publisher in approved_publishers]
     eligible = [
         e
-        for e in entries
+        for e in approved
         if e.publisher in active_publishers and e.source in allowed_sources
     ]
-    newest_age = now - max((e.timestamp for e in eligible), default=0)
     fresh = sorted(
         (e for e in eligible if now - e.timestamp <= max_age_s),
         key=lambda e: e.timestamp,
     )
     # one price per operator and market, the newest
-    by_market: Dict[int, Dict[int, int]] = collections.defaultdict(dict)
+    by_operator: Dict[int, Dict[int, int]] = collections.defaultdict(dict)
     for entry in fresh:
-        by_market[entry.source][entry.publisher] = entry.price
-    operators = len({e.publisher for e in fresh})
-    markets = {
-        source: prices
-        for source, prices in by_market.items()
-        if 2 * len(prices) > operators
+        by_operator[entry.publisher][entry.source] = entry.price
+    voting = {
+        operator: markets
+        for operator, markets in by_operator.items()
+        if len(markets) >= min_markets
     }
+    votes = [statistics.median(markets.values()) for markets in voting.values()]
 
     reason = None
     if not fresh:
         status = FeedStatus.STALE
-    elif operators < min_operators:
-        status, reason = FeedStatus.WITHHELD, WithheldReason.OPERATORS
-    elif len(markets) < min_markets:
-        status, reason = FeedStatus.WITHHELD, WithheldReason.MARKETS
+    elif len(votes) < min_voters:
+        status, reason = FeedStatus.WITHHELD, WithheldReason.VOTERS
     else:
         status = FeedStatus.VALID
 
-    price = None
-    if status == FeedStatus.VALID:
-        # same two steps as the Oracle: median per market, then across markets
-        market_medians = [statistics.median(p.values()) for p in markets.values()]
-        price = statistics.median(market_medians) / 10**decimals
-
+    newest = max((e.timestamp for e in eligible), default=None)
     return FeedReading(
         pair=pair,
         status=status,
-        price=price,
-        markets=len(markets),
-        publishers=operators,
-        newest_age_s=newest_age if eligible else None,
-        excluded=len(entries) - len(eligible),
-        minority_markets=len(by_market) - len(markets),
+        price=statistics.median(votes) / 10**decimals
+        if status == FeedStatus.VALID
+        else None,
+        voters=len(votes),
+        markets=len({source for markets in voting.values() for source in markets}),
+        # an entry stamped in the future is as fresh as it gets
+        newest_age_s=None if newest is None else max(0, now - newest),
+        non_voting=len(by_operator) - len(voting),
+        unapproved=len(entries) - len(approved),
+        excluded=len(approved) - len(eligible),
         withheld_reason=reason,
     )
 
@@ -130,12 +127,13 @@ async def read_pilot_feed(
     chain: PilotChain,
     pair: str,
     max_age_s: int = MAX_ENTRY_AGE_S,
-    min_operators: int = MIN_OPERATORS_PER_PAIR,
+    min_voters: int = MIN_VOTERS_PER_PAIR,
 ) -> FeedReading:
     entries = await chain.spot_entries(pair)
+    approved = approved_operators(chain.network)
     active = {
         publisher
-        for publisher in {e.publisher for e in entries}
+        for publisher in {e.publisher for e in entries} & approved
         if await chain.publisher_status(publisher) == STATUS_ACTIVE
     }
     return read_feed(
@@ -144,7 +142,8 @@ async def read_pilot_feed(
         now=await chain.block_timestamp(),
         decimals=await chain.decimals(pair),
         active_publishers=active,
+        approved_publishers=approved,
         allowed_sources=set(await chain.allowed_sources()) & pair_sources(pair),
         max_age_s=max_age_s,
-        min_operators=min_operators,
+        min_voters=min_voters,
     )

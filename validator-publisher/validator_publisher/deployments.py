@@ -65,6 +65,26 @@ PILOT_DEPLOYMENTS: Dict[str, Optional[PilotDeployment]] = {
 }
 
 
+# Operators whose entries the feed counts (staker addresses). Publishing is
+# self-service, but anyone with the minimum self-stake can add identities, so
+# during the pilot an operator counts only once Pragma approved it, after its
+# manifest was merged. Restoring self-service needs Sybil resistance that does
+# not depend on Pragma (SPEC §12).
+APPROVED_OPERATORS: Dict[str, FrozenSet[int]] = {
+    "sepolia": frozenset(
+        {
+            # external operator test install, 2026-11-29
+            0x06D3EAED48B2E9B046C9A8567CDA74A6F1DA15918F2DA88E37FE4766197D786B,
+        }
+    ),
+    "mainnet": frozenset(),
+}
+
+
+def approved_operators(network: str) -> FrozenSet[int]:
+    return APPROVED_OPERATORS.get(network, frozenset())
+
+
 def get_deployment(network: str) -> PilotDeployment:
     deployment = PILOT_DEPLOYMENTS.get(network)
     if deployment is None:
