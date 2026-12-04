@@ -69,15 +69,50 @@ groups:
           summary: "Last push transaction cost {{ $value | humanize }} STRK, over 3x the usual"
           description: "Starknet gas is high. Publishing continues; check the signer balance and top up early."
 
-      # This publisher still publishes what answered; the 4-market quorum is
-      # counted on the feed, across operators (`pragma-validator feed-status`).
+      - alert: ValidatorPublisherTxFailures
+        expr: sum by (reason) (increase(validator_publisher_tx_failures_total[30m])) > 2
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanize }} failed pushes in 30 minutes ({{ $labels.reason }})"
+          description: "submit: the transaction never reached the chain (node, nonce, balance). reverted / not_received / acceptance: check the transaction in the logs."
+
+      # Without fee reads ValidatorPublisherHighTxFee cannot fire.
+      - alert: ValidatorPublisherTxFeeUnread
+        expr: increase(validator_publisher_tx_fee_unread_total[1h]) > 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "The fee of {{ $value | humanize }} push transactions could not be read in the last hour"
+          description: "Receipts are read from your node; check it. The fee alerts are blind meanwhile."
+
+      # The balance is only exported once read: without it the balance alerts
+      # cannot fire.
+      - alert: ValidatorPublisherBalanceUnknown
+        expr: absent(validator_publisher_signer_balance_strk) and on() count(validator_publisher_build_info) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The oracle signer balance has not been read since the publisher started"
+
+      - alert: ValidatorPublisherStatusStale
+        expr: increase(validator_publisher_status_refresh_failures_total[15m]) > 10
+        labels:
+          severity: warning
+        annotations:
+          summary: "Registry status and signer balance reads keep failing"
+          description: "The status and balance metrics show their last read; check the node."
+
+      # The feed counts this operator's vote on a pair only with 4 markets of
+      # its own (`pragma-validator feed-status`).
       - alert: ValidatorPublisherLowSourceCoverage
         expr: validator_publisher_pair_sources < 4
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "{{ $labels.pair }}: only {{ $value }} allowed source(s) answered"
+          summary: "{{ $labels.pair }}: only {{ $value }} allowed source(s) answered, this operator does not vote on the pair"
           description: "Check outbound HTTPS from the host and the fetcher logs. If every operator misses the same source, it is a shared upstream failure."
 
       - alert: PragmaFetcherEntryRejected

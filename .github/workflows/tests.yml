@@ -91,6 +91,11 @@ jobs:
           else
             uv run poe test
           fi
+      - name: Test the alert rules
+        if: matrix.package == 'validator-publisher'
+        run: |
+          docker run --rm -v "$PWD/validator-publisher/deploy:/rules" -w /rules \
+            --entrypoint promtool prom/prometheus:v2.53.0 test rules alerts.tests.yml
       - name: Generate coverage in XML
         run: |
           cd ${{ matrix.package }}

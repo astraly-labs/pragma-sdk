@@ -21,9 +21,9 @@ from pragma_sdk.common.utils import felt_to_str
 from pragma_sdk.onchain.constants import CHAIN_IDS
 from pragma_sdk.onchain.mixins.oracle import OracleMixin
 
-from validator_publisher.chain import PilotChain
+from validator_publisher.chain import PilotChain, call
 from validator_publisher.config import ValidatorConfig
-from validator_publisher.deployments import pair_sources
+from validator_publisher.deployments import STRK_TOKEN, pair_sources
 from validator_publisher.source_coverage import MIN_SOURCES_PER_PAIR
 
 MAX_SYNC_LAG_BLOCKS = 10
@@ -102,6 +102,26 @@ async def check_signer(config: ValidatorConfig, chain: PilotChain) -> List[Check
             f"{balance:.2f} STRK, below {config.min_signer_balance_strk} STRK",
         ),
     ]
+
+
+async def check_signature(config: ValidatorConfig, account) -> List[Check]:
+    """
+    The signer account must validate a plain Stark signature from this key. A
+    transaction is signed and its fee estimated, which runs the account's
+    validation; it is never sent.
+    """
+    probe = call(STRK_TOKEN, "balance_of", [int(config.oracle_signer_address, 16)])
+    try:
+        await account.sign_invoke_v3(calls=[probe], auto_estimate=True)
+    except Exception as e:
+        return [
+            _fail(
+                "signer key",
+                f"the account did not validate a transaction signed with this key: "
+                f"{type(e).__name__}: {str(e)[:200]}",
+            )
+        ]
+    return [_ok("signer key", "the account validates this key's signature")]
 
 
 async def check_staker(config: ValidatorConfig, chain: PilotChain) -> List[Check]:
@@ -238,6 +258,10 @@ async def _reference_check(pair: str, entries: List[SpotEntry]) -> Check:
     return _fail(name, f"{deviation * 100:+.2f}% from independent venues")
 
 
+def signer_deployed(checks: List[Check]) -> bool:
+    return any(c.name == "oracle signer" and c.ok for c in checks)
+
+
 def blocking_failures(checks: List[Check]) -> List[Check]:
     return [c for c in checks if not c.ok and c.blocking]
 
@@ -246,9 +270,12 @@ async def run_preflight(
     config: ValidatorConfig,
     chain: PilotChain,
     fetcher_client: Optional[FetcherClient] = None,
+    account=None,
 ) -> List[Check]:
     checks = await check_node(config, chain)
     checks += await check_signer(config, chain)
+    if account is not None and signer_deployed(checks):
+        checks += await check_signature(config, account)
     checks += await check_staker(config, chain)
     checks += await check_registration(config, chain)
     if fetcher_client is not None:

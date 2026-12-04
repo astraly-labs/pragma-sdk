@@ -53,8 +53,9 @@ starkli signer keystore new oracle-signer.keystore.json
 starkli account oz init oracle-signer.account.json --keystore oracle-signer.keystore.json
 # send STRK to the address printed above, then:
 starkli account deploy oracle-signer.account.json --keystore oracle-signer.keystore.json --rpc <node rpc>
-# private key for oracle-signer.env (step 3):
-starkli signer keystore inspect-private oracle-signer.keystore.json --raw
+# oracle-signer.env (step 3), readable by you only; the key is never printed:
+(umask 077; printf 'ORACLE_SIGNER_PRIVATE_KEY=%s\n' \
+  "$(starkli signer keystore inspect-private oracle-signer.keystore.json --raw)" > oracle-signer.env)
 ```
 
 sncast:
@@ -63,20 +64,21 @@ sncast:
 sncast account create --type oz --name oracle-signer --url <node rpc>
 # send STRK to the address printed above, then:
 sncast account deploy --name oracle-signer --url <node rpc>
-# private key for oracle-signer.env (step 3), "alpha-mainnet" on mainnet:
-jq -r '."alpha-sepolia"."oracle-signer".private_key' ~/.starknet_accounts/starknet_open_zeppelin_accounts.json
+# oracle-signer.env (step 3), readable by you only; "alpha-mainnet" on mainnet:
+(umask 077; printf 'ORACLE_SIGNER_PRIVATE_KEY=%s\n' \
+  "$(jq -r '."alpha-sepolia"."oracle-signer".private_key' ~/.starknet_accounts/starknet_open_zeppelin_accounts.json)" > oracle-signer.env)
 ```
 
 Instead of the raw key, the publisher can also read the starkli keystore (`keystore:PATH:PASSWORD`, step 3).
 
-Accounts with a guardian or a hardware signer cannot be used: the publisher signs every transaction itself with one Stark key. Argent and Braavos accounts are not tested with the publisher: use an OpenZeppelin account.
+Accounts with a guardian or a hardware signer cannot be used: the publisher signs every transaction itself with one Stark key. `preflight` checks that the account validates a transaction signed with this key (`signer key`), without sending it. OpenZeppelin accounts are the tested path.
 
 ## 3. Configure
 
 The container runs as uid 10001 and writes the config into `./validator-publisher`, so give it that directory:
 
 ```bash
-mkdir validator-publisher && sudo chown 10001:10001 validator-publisher
+sudo install -d -m 700 -o 10001 -g 10001 validator-publisher
 pragma-validator init -o /config/validator-publisher.yaml \
   --network sepolia \
   --rpc-url http://pathfinder:9545/rpc/v0_10 \
@@ -84,10 +86,10 @@ pragma-validator init -o /config/validator-publisher.yaml \
   --oracle-signer-address 0x<oracle signer address>
 ```
 
-The private key is read from `ORACLE_SIGNER_PRIVATE_KEY` by default. Put it in `oracle-signer.env`, readable by you only:
+`init` writes the config readable by the container user only. The private key is read from `ORACLE_SIGNER_PRIVATE_KEY` by default, in `oracle-signer.env` (step 2). To type it instead, without echo or shell history:
 
 ```bash
-echo "ORACLE_SIGNER_PRIVATE_KEY=0x..." > oracle-signer.env && chmod 600 oracle-signer.env
+(umask 077; read -rsp 'oracle signer private key: ' KEY && printf 'ORACLE_SIGNER_PRIVATE_KEY=%s\n' "$KEY" > oracle-signer.env)
 ```
 
 Other sources: `keystore:/config/key.json:PASSWORD`, `aws:SECRET_NAME`, `gcp:SECRET_NAME`.
@@ -163,20 +165,22 @@ When the node is not a container on the same host, drop `--network pathfinder_ne
   - `validator_publisher_signer_balance_strk`
   - `pragma_pusher_last_push_timestamp_seconds`
   - `validator_publisher_build_info{version,config_hash}`
-  - `validator_publisher_pair_sources{pair}`: sources that answered in the last poll, among those the feed counts for the pair
+  - `validator_publisher_pair_sources{pair}`: sources that answered in the last poll, among those the feed counts for the pair; below 4, this operator does not vote on the pair
+  - `validator_publisher_tx_failures_total{reason}`, `validator_publisher_tx_fee_strk_total`, `validator_publisher_last_tx_fee_strk`
 - Read the pilot feed the way a consumer does:
 
   ```bash
   pragma-validator feed-status --network sepolia --rpc-url <node url>
   ```
 
-  For each pair it prints `VALID` with the price, `WITHHELD (operators)`, `WITHHELD (markets)`, or `STALE`, then the counts behind it:
-  - `operators`: `ACTIVE` operators with a fresh entry (under 40 min) on the pair;
-  - `markets`: markets published by a strict majority of those operators;
-  - `minority`: markets dropped because fewer operators publish them;
+  For each pair it prints `VALID` with the price, `WITHHELD (voters)`, or `STALE`, then the counts behind it:
+  - `voters`: approved `ACTIVE` operators with fresh entries (under 40 min) on at least 4 markets of the pair. Each votes once, with the median of its own markets; the price is the median of the votes;
+  - `markets`: markets the voters publish;
+  - `non-voting`: approved operators with fresh entries on fewer than 4 markets;
+  - `unapproved`: entries of operators Pragma has not approved yet. Anyone with the minimum self-stake can publish, so during the pilot only operators whose manifest was merged count;
   - `excluded`: entries of operators that are not `ACTIVE`, or on sources the registry does not allow or that do not quote the pair.
 
-  A pair is `VALID` only with at least 3 operators and 4 markets. The source of an entry is a name its operator writes and the chain cannot check, so these rules stop one operator from adding markets of its own. A revoked operator drops out at once. `--min-operators 1` reads a test deployment with a single operator.
+  A pair is `VALID` only with at least 3 voters. The source of an entry is a name its operator writes and the chain cannot check: made-up names never give an operator a second vote. A revoked operator drops out at once. `--min-voters 1` reads a test deployment with a single operator; it prints `TEST MODE` and never exits with 0.
 
   Exit codes: 0 when every pair is `VALID`, 1 when one is not, 2 when the feed cannot be read. From 0.1.2, RPC errors are retried 3 times before exit 2; 0.1.1 exits with 1 on any error. `feed-status` only reads, so any RPC of the network works, for example the Starknet Foundation's `https://mainnet.nodes.starknet.org/rpc/v0_10` or `https://sepolia.nodes.starknet.org/rpc/v0_10`.
 - Keep ports 8080 (publisher), 3000, 9090 and the node's RPC off the public internet.
@@ -210,6 +214,7 @@ Changes per release:
 
 - **0.1.1**: `feed-status`, metric `validator_publisher_pair_sources{pair}`, alert `ValidatorPublisherLowSourceCoverage`. Reload `deploy/alerts.rules.yml`. No config change.
 - **0.1.2**: `feed-status` counts only the sources that quote each pair, markets published by a strict majority of operators, and requires 3 operators. `validator_publisher_pair_sources{pair}` and `preflight` count the same sources. The publisher only runs the fetchers of those markets, so DefiLlama and other non-market sources are no longer fetched. `feed-status` retries RPC errors and exits with 2 when it cannot read the feed. Metric `validator_publisher_last_tx_fee_strk`, alerts `ValidatorPublisherHighTxFee` and `ValidatorPublisherBalanceRunningOut`, balance alerts at 150 and 35 STRK: reload `deploy/alerts.rules.yml`. Config: `min_signer_balance_strk` now defaults to 150; files written by `init` before 0.1.2 contain `min_signer_balance_strk: 50`, set it to 150.
+- **0.1.3**: `feed-status` gives one vote per approved operator (the median of its own markets, with at least 4 of them) and takes the median of the votes, with at least 3 voters; columns `voters`, `non-voting` and `unapproved` replace `operators` and `minority`, and `--min-voters` replaces `--min-operators`. `preflight`, `register` and `rotate` check that the signer account validates this key's signature. `init` writes the config with mode 600. Config errors no longer echo values. Metrics `validator_publisher_tx_failures_total{reason}`, `validator_publisher_tx_fee_strk_total`, `validator_publisher_tx_fee_unread_total`, `validator_publisher_status_refresh_failures_total`; the balance is exported only once read. Alerts `ValidatorPublisherTxFailures`, `ValidatorPublisherTxFeeUnread`, `ValidatorPublisherBalanceUnknown`, `ValidatorPublisherStatusStale`: reload `deploy/alerts.rules.yml`. Config: `evm_rpc_urls` is ignored, remove it; `contracts` is refused on mainnet.
 
 ## 9. Rotate the oracle signer
 

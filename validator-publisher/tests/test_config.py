@@ -81,6 +81,23 @@ def test_contracts_override_for_testing():
     assert addresses.publisher_registry_address == 0x222
 
 
+def test_contracts_override_is_refused_on_mainnet():
+    with pytest.raises(ValidationError, match="cannot be overridden on mainnet"):
+        ValidatorConfig(
+            **_config(
+                network="mainnet",
+                contracts={"oracle": "0x111", "validator_registry": "0x222"},
+            )
+        )
+
+
+def test_configs_written_before_0_1_3_still_load():
+    # `init` wrote evm_rpc_urls up to 0.1.2; no pilot market reads an EVM chain
+    assert ValidatorConfig(**_config(evm_rpc_urls=[])).network == "sepolia"
+    assert ValidatorConfig(**_config(evm_rpc_urls=["http://evm"])).network == "sepolia"
+    assert "evm_rpc_urls" not in ValidatorConfig(**_config()).model_dump()
+
+
 def test_price_config_follows_the_config():
     price_config = ValidatorConfig(
         **_config(pairs=["BTC/USD"], time_difference=600)
