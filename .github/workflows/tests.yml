@@ -23,6 +23,7 @@ jobs:
             checkpointer,
             lp-pricer,
             validator-publisher,
+            validator-comparator,
           ]
       fail-fast: false
     steps:
