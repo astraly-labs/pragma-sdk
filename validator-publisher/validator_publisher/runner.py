@@ -10,7 +10,7 @@ import logging
 
 from typing import Callable, Iterable, List, Optional, Set, Tuple
 
-from prometheus_client import Gauge, Info
+from prometheus_client import Counter, Gauge, Info
 
 from pragma_sdk.common.fetchers.fetcher_client import FetcherClient
 from pragma_sdk.common.fetchers.interface import FetcherInterfaceT, set_shared_client
@@ -19,6 +19,10 @@ from pragma_sdk.common.types.pair import Pair
 from pragma_sdk.onchain.client import PragmaOnChainClient
 from pragma_sdk.onchain.types.execution_config import ExecutionConfig
 from pragma_utils.cli import load_private_key_from_cli_arg
+from starknet_py.transaction_errors import (
+    TransactionNotReceivedError,
+    TransactionRevertedError,
+)
 
 from price_pusher.configs.fetchers import ALL_SPOT_FETCHERS
 from price_pusher.configs.price_config import get_unique_spot_pairs_from_config_list
@@ -46,6 +50,7 @@ LISTENER_POLLING_S = 20
 POLLER_REFRESH_S = 5
 STATUS_REFRESH_S = 60
 MAX_SECONDS_WITHOUT_POLL = 300
+FEE_READ_TIMEOUT_S = 10
 
 
 def build_onchain_client(config: ValidatorConfig) -> PragmaOnChainClient:
@@ -101,7 +106,7 @@ async def build_fetcher_client(config: ValidatorConfig) -> FetcherClient:
                 fetcher_client=fetcher_client,
                 pairs=counted,
                 publisher_name=config.staker_address,
-                evm_rpc_urls=config.evm_rpc_urls or None,
+                evm_rpc_urls=None,
             )
             for fetcher, counted in pilot_fetchers(pairs)
         )
@@ -109,24 +114,71 @@ async def build_fetcher_client(config: ValidatorConfig) -> FetcherClient:
     return fetcher_client
 
 
-class FeeRecordingPusher(PricePusher):
-    """Reports the fee actually paid by each push transaction."""
+def failure_reason(error: Optional[BaseException]) -> str:
+    """`submit` when the transaction never reached the chain."""
+    if error is None:
+        return "submit"
+    if isinstance(error, TransactionRevertedError):
+        return "reverted"
+    if isinstance(error, TransactionNotReceivedError):
+        return "not_received"
+    return "acceptance"
 
-    def __init__(self, *args, on_fee: Callable[[float], None], **kwargs):
+
+class RecordingPusher(PricePusher):
+    """
+    Reports failed pushes and the fee paid by each push transaction. Fees are
+    read in the background: a slow receipt never delays the next push.
+    """
+
+    def __init__(
+        self,
+        *args,
+        on_fee: Callable[[float], None],
+        on_fee_unread: Callable[[], None],
+        on_failure: Callable[[str], None],
+        **kwargs,
+    ):
         super().__init__(*args, **kwargs)
         self.on_fee = on_fee
+        self.on_fee_unread = on_fee_unread
+        self.on_failure = on_failure
+        self._acceptance_error: Optional[BaseException] = None
+        self._fee_reads: Set[asyncio.Task] = set()
+
+    async def wait_for_publishing_acceptance(self, invocations):
+        try:
+            await super().wait_for_publishing_acceptance(invocations)
+        except Exception as e:
+            self._acceptance_error = e
+            raise
 
     async def update_price_feeds(self, entries: List[Entry]):
-        response = await super().update_price_feeds(entries)
+        errors = self.consecutive_push_error
+        self._acceptance_error = None
+        try:
+            response = await super().update_price_feeds(entries)
+        except Exception:
+            self.on_failure(failure_reason(self._acceptance_error))
+            raise
+        if self.consecutive_push_error > errors:
+            self.on_failure(failure_reason(self._acceptance_error))
         for invocation in response or []:
-            try:
-                receipt = await self.client.full_node_client.get_transaction_receipt(
-                    invocation.hash
-                )
-                self.on_fee(receipt.actual_fee.amount / 10**18)
-            except Exception as e:
-                logger.warning(f"Could not read the fee of {hex(invocation.hash)}: {e}")
+            task = asyncio.create_task(self._record_fee(invocation.hash))
+            self._fee_reads.add(task)
+            task.add_done_callback(self._fee_reads.discard)
         return response
+
+    async def _record_fee(self, tx_hash: int) -> None:
+        try:
+            receipt = await asyncio.wait_for(
+                self.client.full_node_client.get_transaction_receipt(tx_hash),
+                FEE_READ_TIMEOUT_S,
+            )
+            self.on_fee(receipt.actual_fee.amount / 10**18)
+        except Exception as e:
+            logger.warning(f"Could not read the fee of {hex(tx_hash)}: {e!r}")
+            self.on_fee_unread()
 
 
 class ValidatorMetrics:
@@ -149,14 +201,33 @@ class ValidatorMetrics:
             ["status"],
             registry=registry,
         )
-        self.balance = Gauge(
-            "validator_publisher_signer_balance_strk",
-            "STRK left on the oracle signer account",
-            registry=registry,
-        )
+        self.registry = registry
+        # created on the first read: a 0 before it would fire the balance alerts
+        self.balance: Optional[Gauge] = None
         self.last_tx_fee = Gauge(
             "validator_publisher_last_tx_fee_strk",
             "STRK paid by the last push transaction",
+            registry=registry,
+        )
+        self.tx_fee_total = Counter(
+            "validator_publisher_tx_fee_strk",
+            "STRK paid by push transactions",
+            registry=registry,
+        )
+        self.fee_unread = Counter(
+            "validator_publisher_tx_fee_unread",
+            "Push transactions whose fee could not be read",
+            registry=registry,
+        )
+        self.tx_failures = Counter(
+            "validator_publisher_tx_failures",
+            "Failed pushes, by reason",
+            ["reason"],
+            registry=registry,
+        )
+        self.refresh_failures = Counter(
+            "validator_publisher_status_refresh_failures",
+            "Failed reads of the registry status or the signer balance",
             registry=registry,
         )
         self.pair_sources = Gauge(
@@ -169,6 +240,26 @@ class ValidatorMetrics:
     def record_tx_fee(self, strk: float) -> None:
         if self.enabled:
             self.last_tx_fee.set(strk)
+            self.tx_fee_total.inc(strk)
+
+    def record_fee_unread(self) -> None:
+        if self.enabled:
+            self.fee_unread.inc()
+
+    def record_tx_failure(self, reason: str) -> None:
+        if self.enabled:
+            self.tx_failures.labels(reason=reason).inc()
+
+    def record_balance(self, strk: float) -> None:
+        if not self.enabled:
+            return
+        if self.balance is None:
+            self.balance = Gauge(
+                "validator_publisher_signer_balance_strk",
+                "STRK left on the oracle signer account",
+                registry=self.registry,
+            )
+        self.balance.set(strk)
 
     def record_sources(self, pair: str, count: int) -> None:
         if self.enabled:
@@ -184,15 +275,16 @@ class ValidatorMetrics:
                 status = await chain.publisher_status(staker)
                 self.status.clear()
                 self.status.labels(status=status).set(1)
-                self.balance.set(await chain.strk_balance(signer) / 10**18)
+                self.record_balance(await chain.strk_balance(signer) / 10**18)
             except Exception as e:
                 logger.warning(f"Could not refresh the registry status: {e}")
+                self.refresh_failures.inc()
             await asyncio.sleep(STATUS_REFRESH_S)
 
 
 def config_hash(config: ValidatorConfig) -> str:
     """Identifies operators running the same settings, secrets excluded."""
-    public = config.model_dump(exclude={"private_key", "rpc_url", "evm_rpc_urls"})
+    public = config.model_dump(exclude={"private_key", "rpc_url"})
     return hashlib.sha256(repr(sorted(public.items())).encode()).hexdigest()[:12]
 
 
@@ -218,9 +310,11 @@ async def run(config: ValidatorConfig) -> None:
         if stop.is_set():
             return
 
-        pusher = FeeRecordingPusher(
+        pusher = RecordingPusher(
             client=client,
             on_fee=metrics.record_tx_fee,
+            on_fee_unread=metrics.record_fee_unread,
+            on_failure=metrics.record_tx_failure,
             on_successful_push=health_server.update_last_push
             if health_server
             else None,

@@ -71,6 +71,7 @@ def call(to: int, entrypoint: str, calldata: List[int]) -> Call:
 class PilotChain:
     def __init__(self, rpc_url: str, network: str, registry: int, oracle: int) -> None:
         self.rpc_url = rpc_url
+        self.network = network
         self.client = FullNodeClient(node_url=rpc_url)
         self.registry = registry
         self.oracle = oracle

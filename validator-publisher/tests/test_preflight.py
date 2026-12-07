@@ -118,6 +118,39 @@ async def test_each_check_catches_its_failure(state, name):
     assert name in _failed(checks)
 
 
+def _account(error=None):
+    return SimpleNamespace(sign_invoke_v3=AsyncMock(side_effect=error))
+
+
+@pytest.mark.asyncio
+async def test_signer_key_validated_by_the_account_passes():
+    account = _account()
+    checks = await preflight.run_preflight(_config(), FakeChain(), account=account)
+    assert _failed(checks) == {}
+    assert any(c.name == "signer key" and c.ok for c in checks)
+    # signed and estimated, never sent
+    assert account.sign_invoke_v3.await_args.kwargs["auto_estimate"] is True
+
+
+@pytest.mark.asyncio
+async def test_signer_key_rejected_by_the_account_fails():
+    error = RuntimeError("Account validation failed: invalid signature")
+    checks = await preflight.run_preflight(
+        _config(), FakeChain(), account=_account(error)
+    )
+    assert "invalid signature" in _failed(checks)["signer key"]
+
+
+@pytest.mark.asyncio
+async def test_signer_key_is_not_checked_on_an_undeployed_account():
+    account = _account()
+    checks = await preflight.run_preflight(
+        _config(), FakeChain(deployed=False), account=account
+    )
+    assert "signer key" not in {c.name for c in checks}
+    account.sign_invoke_v3.assert_not_awaited()
+
+
 @pytest.mark.asyncio
 async def test_undeployed_signer_fails():
     checks = await preflight.check_signer(_config(), FakeChain(deployed=False))
