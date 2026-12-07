@@ -59,6 +59,22 @@
       {
         "staker": "0x06d3eaed48b2e9b046c9a8567cda74a6f1da15918f2da88e37fe4766197d786b",
         "note": "external operator test install, 2026-11-29"
+      },
+      {
+        "staker": "0x055787c06412baaf1358b986466e614d5e63ab7330590822f18add7492f5790d",
+        "note": "Pragma test operator op1 (1 STRK self-stake), multi-operator run 2026-12; remove after the run"
+      },
+      {
+        "staker": "0x0563554d270d525058043849f4f5c5ee9c131157a008c70203513c46aba2da19",
+        "note": "Pragma test operator op2 (2 STRK self-stake), multi-operator run 2026-12; remove after the run"
+      },
+      {
+        "staker": "0x03dbd470f2ac663ce7f536d0c948108482f94b5e4045d075bb2204710d58ab99",
+        "note": "Pragma test operator op3 (5 STRK self-stake), multi-operator run 2026-12; remove after the run"
+      },
+      {
+        "staker": "0x017c5ee0a82f549a23b55324307953f468446177c21807a6b554a7b42c38eeff",
+        "note": "Pragma test operator op4 (10 STRK self-stake), multi-operator run 2026-12; remove after the run"
       }
     ],
     "mainnet": []
