@@ -14,6 +14,7 @@ from validator_publisher.chain import OracleSpotEntry
 from validator_publisher.feed import SeriesValue
 
 from validator_comparator.chain import Push, StakeSnapshot
+from validator_comparator.manipulation import Cost
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS entries (
@@ -40,7 +41,12 @@ CREATE TABLE IF NOT EXISTS stakes (
     PRIMARY KEY (epoch, operator)
 );
 CREATE TABLE IF NOT EXISTS fees (
-    tx_hash TEXT PRIMARY KEY, block INTEGER, operator TEXT, fee_fri TEXT
+    tx_hash TEXT PRIMARY KEY, block INTEGER, ts INTEGER, operator TEXT, fee_fri TEXT
+);
+CREATE TABLE IF NOT EXISTS manipulation_samples (
+    ts INTEGER, pair TEXT, series TEXT, threshold REAL,
+    operators INTEGER, stake_share REAL, pool INTEGER,
+    PRIMARY KEY (ts, pair, series, threshold)
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 """
@@ -50,11 +56,21 @@ def _hex(value: int) -> str:
     return hex(value)
 
 
+SCHEMA_VERSION = "1"
+
+
 class Store:
     def __init__(self, path: str) -> None:
         self.db = sqlite3.connect(path)
         self.db.executescript(SCHEMA)
-        self.db.commit()
+        version = self.get_meta("schema_version")
+        if version is None:
+            self.set_meta("schema_version", SCHEMA_VERSION)
+        elif version != SCHEMA_VERSION:
+            self.db.close()
+            raise RuntimeError(
+                f"{path} has schema {version}, this comparator writes {SCHEMA_VERSION}"
+            )
 
     def close(self) -> None:
         self.db.close()
@@ -125,6 +141,24 @@ class Store:
         )
         self.db.commit()
 
+    def add_costs(self, ts: int, pair: str, pool: int, costs: List[Cost]) -> None:
+        self.db.executemany(
+            "INSERT OR REPLACE INTO manipulation_samples VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    ts,
+                    pair,
+                    c.series.value,
+                    c.threshold,
+                    c.operators,
+                    c.stake_share,
+                    pool,
+                )
+                for c in costs
+            ],
+        )
+        self.db.commit()
+
     def add_stake(self, snapshot: StakeSnapshot) -> None:
         weights = snapshot.weights()
         self.db.execute(
@@ -142,8 +176,14 @@ class Store:
 
     def add_fee(self, push: Push, fee: int) -> None:
         self.db.execute(
-            "INSERT OR IGNORE INTO fees VALUES (?, ?, ?, ?)",
-            (_hex(push.tx_hash), push.block, _hex(push.operator), str(fee)),
+            "INSERT OR IGNORE INTO fees VALUES (?, ?, ?, ?, ?)",
+            (
+                _hex(push.tx_hash),
+                push.block,
+                push.timestamp,
+                _hex(push.operator),
+                str(fee),
+            ),
         )
         self.db.commit()
 

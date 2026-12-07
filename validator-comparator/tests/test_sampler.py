@@ -107,6 +107,12 @@ async def test_one_sample_records_the_four_series_per_pair(sampler):
         against="production",
     ) == pytest.approx(-1 / 101)
     assert _metric(sampler, "validator_comparator_last_sample_timestamp") == NOW
+    costs = _rows(
+        sampler,
+        "SELECT series, threshold, operators, pool FROM manipulation_samples "
+        "WHERE pair = 'BTC/USD' AND series = 'operator_based'",
+    )
+    assert costs == [("operator_based", 0.01, 2, 3), ("operator_based", 0.05, 2, 3)]
 
 
 async def test_stake_is_read_once_per_epoch(sampler):
@@ -161,7 +167,7 @@ async def test_fees_are_read_from_the_first_run_on_for_approved_operators(sample
     await sampler.collect_fees()
     chain.pushes.assert_awaited_once_with(500, 500)
     chain.latest_block.return_value = 510
-    chain.pushes.return_value = [Push(0xA, 505, 1), Push(0xB, 506, OUTSIDER)]
+    chain.pushes.return_value = [Push(0xA, 505, NOW, 1), Push(0xB, 506, NOW, OUTSIDER)]
     chain.fee.side_effect = [RuntimeError("rpc"), 10**15]
     await sampler.collect_fees()
     # a failed receipt is retried from the same block
@@ -171,3 +177,12 @@ async def test_fees_are_read_from_the_first_run_on_for_approved_operators(sample
         ("0xa", "0x1", str(10**15))
     ]
     assert sampler.store.get_meta(FEES_FROM_BLOCK) == "511"
+
+
+def test_a_database_of_another_schema_is_refused(tmp_path):
+    path = str(tmp_path / "c.sqlite")
+    store = Store(path)
+    store.set_meta("schema_version", "0")
+    store.close()
+    with pytest.raises(RuntimeError, match="schema 0"):
+        Store(path)
