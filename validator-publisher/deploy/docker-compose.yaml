@@ -3,7 +3,7 @@
 # notes (never a mutable tag).
 services:
   validator-publisher:
-    image: ghcr.io/astraly-labs/pragma-sdk/validator-publisher@sha256:1fcf47e4b25569c5228652faeca4e62db21599f63c032f8939fc3d7510089c9a  # validator-publisher-v0.1.2
+    image: ghcr.io/astraly-labs/pragma-sdk/validator-publisher@sha256:aae6521bf081612c3faa2b1ef8924473726b42f919199314de8038266189f93c  # validator-publisher-v0.1.3
     restart: unless-stopped
     # ORACLE_SIGNER_PRIVATE_KEY=0x..., file readable by the node operator only (chmod 600)
     env_file: ./oracle-signer.env
