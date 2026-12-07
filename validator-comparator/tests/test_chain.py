@@ -92,7 +92,7 @@ async def test_production_price_uses_the_oracle_decimals():
 async def test_pushes_follow_the_continuation_and_count_each_transaction_once():
     def event(tx, publisher):
         return SimpleNamespace(
-            transaction_hash=tx, block_number=10, data=[0, 0, publisher, 0, 0, 0]
+            transaction_hash=tx, block_number=10, data=[5, 0, publisher, 0, 0, 0]
         )
 
     chunks = [

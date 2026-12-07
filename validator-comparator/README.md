@@ -16,6 +16,12 @@ independent reference (`pragma_sdk` reference provider, direct venue prices),
 with the raw entries, registry state, stake and push fees, so every series can
 be recomputed.
 
+Each sample also stores the manipulation cost of every series at 1% and 5%:
+the fewest operators, and the smallest share of staking power, an attacker
+must control to move it that far. The attack pool is every approved ACTIVE
+operator; a compromised one publishes on every label the pair allows. Every
+subset is tried (pools up to 12 operators).
+
 ## Run
 
 ```bash
@@ -26,6 +32,17 @@ pragma-validator-compare run --network sepolia --db comparator.sqlite
 
 `--once` takes one sample and exits. Metrics are served on `:9110/metrics`
 (`validator_comparator_*`).
+
+## Report
+
+```bash
+pragma-validator-compare report --db comparator.sqlite --from 2027-01-05 --to 2027-02-04 --out report/
+```
+
+Writes `report.md` and `series.csv`: per pair and series, status shares,
+non-valid intervals, deviation from production and from the reference (p50,
+p99), operator and source coverage, manipulation cost; newest entry age per
+pair; fees per operator. The database is opened read-only.
 
 Storage is a local SQLite file only: the comparator holds no credential of any
 other database.

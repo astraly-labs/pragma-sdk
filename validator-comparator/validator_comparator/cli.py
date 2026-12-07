@@ -1,5 +1,10 @@
 import asyncio
+import calendar
 import logging
+import os
+import sqlite3
+
+from datetime import datetime
 
 import click
 
@@ -17,6 +22,7 @@ from validator_publisher.deployments import PILOT_LISTS, get_deployment
 from validator_comparator import __version__
 from validator_comparator.chain import ComparatorChain
 from validator_comparator.metrics import ComparatorMetrics
+from validator_comparator.report import build_report, to_csv, to_markdown
 from validator_comparator.sampler import Sampler
 from validator_comparator.store import Store
 
@@ -86,6 +92,40 @@ def run(
             asyncio.run(sampler.run(interval))
     finally:
         store.close()
+
+
+def _unix(day: datetime) -> int:
+    return calendar.timegm(day.timetuple())
+
+
+@cli.command()
+@click.option("--db", "db_path", required=True, type=click.Path(exists=True))
+@click.option(
+    "--from", "start", required=True, type=click.DateTime(["%Y-%m-%d"]), help="UTC day"
+)
+@click.option(
+    "--to",
+    "end",
+    required=True,
+    type=click.DateTime(["%Y-%m-%d"]),
+    help="UTC day, excluded",
+)
+@click.option("--out", "out_dir", required=True, type=click.Path(file_okay=False))
+def report(db_path: str, start: datetime, end: datetime, out_dir: str) -> None:
+    """Write report.md and series.csv for a window."""
+    if end <= start:
+        raise click.BadParameter("--to must be after --from")
+    db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        result = build_report(db, _unix(start), _unix(end) - 1)
+    finally:
+        db.close()
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, "report.md"), "w") as f:
+        f.write(to_markdown(result))
+    with open(os.path.join(out_dir, "series.csv"), "w") as f:
+        f.write(to_csv(result))
+    click.echo(f"{len(result.series)} series over {len(result.pairs)} pairs")
 
 
 def main() -> None:

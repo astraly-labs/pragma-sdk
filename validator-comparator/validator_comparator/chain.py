@@ -22,6 +22,7 @@ STRK_SHARE = 0.75
 BTC_SHARE = 0.25
 SUBMITTED_SPOT_ENTRY = get_selector_from_name("SubmittedSpotEntry")
 # SpotEntry: timestamp, source, publisher, price, pair_id, volume
+EVENT_TIMESTAMP = 0
 EVENT_PUBLISHER = 2
 
 
@@ -64,6 +65,7 @@ def decode_pools(result: List[int]) -> List[Tuple[int, int]]:
 class Push:
     tx_hash: int
     block: int
+    timestamp: int
     operator: int
 
 
@@ -145,6 +147,7 @@ class ComparatorChain:
                     Push(
                         event.transaction_hash,
                         event.block_number,
+                        event.data[EVENT_TIMESTAMP],
                         event.data[EVENT_PUBLISHER],
                     ),
                 )

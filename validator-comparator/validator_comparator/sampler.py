@@ -11,9 +11,15 @@ import logging
 from typing import Awaitable, Callable, Optional, Sequence, TypeVar
 
 from validator_publisher.deployments import PILOT_PAIRS, approved_operators
-from validator_publisher.feed import all_series, pair_snapshot, select_entries
+from validator_publisher.feed import (
+    STATUS_ACTIVE,
+    all_series,
+    pair_snapshot,
+    select_entries,
+)
 
 from validator_comparator.chain import ComparatorChain, StakeSnapshot
+from validator_comparator.manipulation import manipulation_costs
 from validator_comparator.metrics import ComparatorMetrics
 from validator_comparator.store import Store
 
@@ -42,6 +48,8 @@ class Sampler:
         self.pairs = pairs
         self.approved = approved_operators(chain.pilot.network)
         self.stake: Optional[StakeSnapshot] = None
+        # approved operators the registry holds ACTIVE: the attack pool
+        self.pool: frozenset = frozenset()
 
     async def _try(self, step: str, read: Awaitable[T]) -> Optional[T]:
         try:
@@ -62,6 +70,18 @@ class Sampler:
         if snapshot is not None:
             self.stake = snapshot
             self.store.add_stake(snapshot)
+
+    async def refresh_pool(self) -> None:
+        active = set()
+        for operator in sorted(self.approved):
+            status = await self._try(
+                "pool", self.chain.pilot.publisher_status(operator)
+            )
+            if status is None:
+                return
+            if status == STATUS_ACTIVE:
+                active.add(operator)
+        self.pool = frozenset(active)
 
     async def sample_pair(self, pair: str) -> Optional[int]:
         snapshot = await self._try("pilot", pair_snapshot(self.chain.pilot, pair))
@@ -98,6 +118,14 @@ class Sampler:
             reference=reference,
             series=series,
         )
+        self.store.add_costs(
+            snapshot.now,
+            pair,
+            len(self.pool),
+            manipulation_costs(
+                selection, self.pool, frozenset(snapshot.allowed_sources), weights
+            ),
+        )
         self.metrics.record(pair, series, snapshot.decimals, production, reference)
         return snapshot.now
 
@@ -126,6 +154,7 @@ class Sampler:
 
     async def run_once(self) -> None:
         await self.refresh_stake()
+        await self.refresh_pool()
         sampled = [await self.sample_pair(pair) for pair in self.pairs]
         await self.collect_fees()
         timestamps = [ts for ts in sampled if ts is not None]
