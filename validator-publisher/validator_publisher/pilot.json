@@ -1,0 +1,66 @@
+{
+  "pair_sources": {
+    "BTC/USD": [
+      "BINANCE",
+      "BITGET",
+      "BITSTAMP",
+      "BYBIT",
+      "GATEIO",
+      "HUOBI",
+      "KUCOIN",
+      "LBANK",
+      "OKX"
+    ],
+    "ETH/USD": [
+      "BINANCE",
+      "BITGET",
+      "BITSTAMP",
+      "BYBIT",
+      "EKUBO",
+      "GATEIO",
+      "HUOBI",
+      "KUCOIN",
+      "LBANK",
+      "OKX"
+    ],
+    "STRK/USD": [
+      "BINANCE",
+      "BITGET",
+      "BYBIT",
+      "EKUBO",
+      "GATEIO",
+      "HUOBI",
+      "KUCOIN",
+      "LBANK",
+      "OKX"
+    ],
+    "USDC/USD": [
+      "BINANCE",
+      "BITGET",
+      "BITSTAMP",
+      "BYBIT",
+      "GATEIO",
+      "HUOBI",
+      "KUCOIN",
+      "LBANK",
+      "OKX"
+    ],
+    "USDT/USD": [
+      "BINANCE",
+      "BITGET",
+      "BITSTAMP",
+      "BYBIT",
+      "EKUBO",
+      "UPBIT"
+    ]
+  },
+  "approved_operators": {
+    "sepolia": [
+      {
+        "staker": "0x06d3eaed48b2e9b046c9a8567cda74a6f1da15918f2da88e37fe4766197d786b",
+        "note": "external operator test install, 2026-11-29"
+      }
+    ],
+    "mainnet": []
+  }
+}
