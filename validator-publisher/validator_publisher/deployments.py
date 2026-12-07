@@ -3,14 +3,19 @@ Contracts of the validator publishing pilot (DP-PRA-381, scope C), fixed per
 release: an operator never points the client at other contracts by mistake.
 """
 
+import json
+
 from dataclasses import dataclass
+from importlib import resources
 from typing import Dict, FrozenSet, Optional, Tuple
 
 from pragma_sdk.common.utils import str_to_felt
 from pragma_sdk.onchain.types import ContractAddresses
 
-_CEX = frozenset(
-    {"BINANCE", "BITGET", "BYBIT", "GATEIO", "HUOBI", "KUCOIN", "LBANK", "OKX"}
+# The lists the feed rules pin per release (SPEC §5.5), shared with the
+# comparator so feed-status and the series of SPEC §7 count the same entries.
+PILOT_LISTS = json.loads(
+    resources.files(__package__).joinpath("pilot.json").read_text()
 )
 
 # Markets that quote each pair, as the operators' fetchers return them. The
@@ -18,11 +23,7 @@ _CEX = frozenset(
 # verify, so the feed only counts these: a label the registry allows on no
 # real market of the pair is free for anyone to fill.
 PAIR_SOURCES: Dict[str, FrozenSet[str]] = {
-    "BTC/USD": _CEX | {"BITSTAMP"},
-    "ETH/USD": _CEX | {"BITSTAMP", "EKUBO"},
-    "STRK/USD": _CEX | {"EKUBO"},
-    "USDC/USD": _CEX | {"BITSTAMP"},
-    "USDT/USD": frozenset({"BINANCE", "BITGET", "BITSTAMP", "BYBIT", "EKUBO", "UPBIT"}),
+    pair: frozenset(sources) for pair, sources in PILOT_LISTS["pair_sources"].items()
 }
 
 PILOT_PAIRS: Tuple[str, ...] = tuple(PAIR_SOURCES)
@@ -71,13 +72,8 @@ PILOT_DEPLOYMENTS: Dict[str, Optional[PilotDeployment]] = {
 # manifest was merged. Restoring self-service needs Sybil resistance that does
 # not depend on Pragma (SPEC §12).
 APPROVED_OPERATORS: Dict[str, FrozenSet[int]] = {
-    "sepolia": frozenset(
-        {
-            # external operator test install, 2026-11-29
-            0x06D3EAED48B2E9B046C9A8567CDA74A6F1DA15918F2DA88E37FE4766197D786B,
-        }
-    ),
-    "mainnet": frozenset(),
+    network: frozenset(int(operator["staker"], 16) for operator in operators)
+    for network, operators in PILOT_LISTS["approved_operators"].items()
 }
 
 
