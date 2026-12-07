@@ -6,8 +6,8 @@ Pragma prices for the validator publishing pilot. It signs with a dedicated
 published on-chain in shadow: no protocol reads them, they are compared with
 Pragma's production oracle.
 
-Current release: [`validator-publisher-v0.1.2`](https://github.com/astraly-labs/pragma-sdk/releases/tag/validator-publisher-v0.1.2), image
-`ghcr.io/astraly-labs/pragma-sdk/validator-publisher@sha256:1fcf47e4b25569c5228652faeca4e62db21599f63c032f8939fc3d7510089c9a`.
+Current release: [`validator-publisher-v0.1.3`](https://github.com/astraly-labs/pragma-sdk/releases/tag/validator-publisher-v0.1.3), image
+`ghcr.io/astraly-labs/pragma-sdk/validator-publisher@sha256:aae6521bf081612c3faa2b1ef8924473726b42f919199314de8038266189f93c`.
 Verify it before the first run (section 8, step 1).
 
 Commands below use the image; `pragma-validator` is its entrypoint:
@@ -15,7 +15,7 @@ Commands below use the image; `pragma-validator` is its entrypoint:
 ```bash
 alias pragma-validator='docker run --rm -it --env-file ./oracle-signer.env \
   -v "$PWD/validator-publisher:/config" --network pathfinder_net \
-  ghcr.io/astraly-labs/pragma-sdk/validator-publisher@sha256:1fcf47e4b25569c5228652faeca4e62db21599f63c032f8939fc3d7510089c9a'
+  ghcr.io/astraly-labs/pragma-sdk/validator-publisher@sha256:aae6521bf081612c3faa2b1ef8924473726b42f919199314de8038266189f93c'
 ```
 
 `--network pathfinder_net` puts the container on your node's Docker network, so `rpc_url` can name the node container (`http://pathfinder:9545/rpc/v0_10`). Use your node's network name. If the node is not a container on this host, see [Remote RPC](#remote-rpc).
