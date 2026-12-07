@@ -20,7 +20,9 @@ tests:
       - eval_time: 20m
         alertname: ValidatorPublisherBalanceUnknown
         exp_alerts:
-          - exp_annotations:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
               summary: "The oracle signer balance has not been read since the publisher started"
 
   - interval: 1m
@@ -33,7 +35,9 @@ tests:
       - eval_time: 20m
         alertname: ValidatorPublisherLowBalance
         exp_alerts:
-          - exp_annotations:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
               summary: "Oracle signer has 100 STRK left, about a day of pushes"
       - eval_time: 20m
         alertname: ValidatorPublisherBalanceCritical
@@ -55,6 +59,7 @@ tests:
         alertname: ValidatorPublisherTxFailures
         exp_alerts:
           - exp_labels:
+              severity: warning
               reason: reverted
             exp_annotations:
               summary: "5 failed pushes in 30 minutes (reverted)"
@@ -62,7 +67,9 @@ tests:
       - eval_time: 5m
         alertname: ValidatorPublisherTxFeeUnread
         exp_alerts:
-          - exp_annotations:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
               summary: "The fee of 5 push transactions could not be read in the last hour"
               description: "Receipts are read from your node; check it. The fee alerts are blind meanwhile."
 
@@ -74,6 +81,8 @@ tests:
       - eval_time: 20m
         alertname: ValidatorPublisherStatusStale
         exp_alerts:
-          - exp_annotations:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
               summary: "Registry status and signer balance reads keep failing"
               description: "The status and balance metrics show their last read; check the node."
