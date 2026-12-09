@@ -27,10 +27,10 @@ jobs:
           ]
       fail-fast: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: "true"
-      - uses: astral-sh/setup-uv@v4
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
       - name: Install dependencies
@@ -40,7 +40,7 @@ jobs:
 
       - name: Cache contracts
         id: cache-contracts
-        uses: actions/cache@v3
+        uses: actions/cache@v6
         with:
           path: ./pragma-oracle/pragma-oracle/target
           key: ${{ runner.os }}-contracts-${{ hashFiles('./pragma-oracle/pragma-oracle/src') }}
@@ -102,6 +102,6 @@ jobs:
           cd ${{ matrix.package }}
           uv run coverage xml
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v3
+        uses: codecov/codecov-action@v7
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}

@@ -20,11 +20,11 @@ jobs:
           [pragma-sdk, price-pusher, vrf-listener, checkpointer, lmax-connector]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4.4.1
       - name: Login to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -50,7 +50,7 @@ jobs:
 
       - name: Build and push pragma-sdk
         if: matrix.package == 'pragma-sdk'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7.4.0
         with:
           context: .
           file: ./${{ matrix.package }}/Dockerfile
@@ -64,7 +64,7 @@ jobs:
 
       - name: Build and push other packages
         if: matrix.package != 'pragma-sdk'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7.4.0
         with:
           context: .
           file: ./${{ matrix.package }}/Dockerfile
