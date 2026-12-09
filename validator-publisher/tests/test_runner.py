@@ -199,3 +199,15 @@ async def test_an_unreadable_status_does_not_stop_publishing():
     base = AsyncMock(return_value=None)
     await _push(pusher, base)
     base.assert_awaited_once()
+
+
+async def test_a_hanging_status_read_does_not_block_publishing():
+    async def never():
+        await asyncio.Event().wait()
+
+    pusher = _gated([])
+    pusher.registry_status = never
+    base = AsyncMock(return_value=None)
+    with patch.object(runner, "STATUS_READ_TIMEOUT_S", 0.01):
+        await _push(pusher, base)
+    base.assert_awaited_once()

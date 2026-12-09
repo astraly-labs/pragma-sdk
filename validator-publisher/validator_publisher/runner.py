@@ -52,6 +52,7 @@ POLLER_REFRESH_S = 5
 STATUS_REFRESH_S = 60
 MAX_SECONDS_WITHOUT_POLL = 300
 FEE_READ_TIMEOUT_S = 10
+STATUS_READ_TIMEOUT_S = 10
 
 
 def build_onchain_client(config: ValidatorConfig) -> PragmaOnChainClient:
@@ -163,7 +164,9 @@ class RecordingPusher(PricePusher):
         if self.registry_status is None:
             return True
         try:
-            status = await self.registry_status()
+            status = await asyncio.wait_for(
+                self.registry_status(), STATUS_READ_TIMEOUT_S
+            )
         except Exception as e:
             logger.warning(
                 f"Could not read the registry status, publishing anyway: {e!r}"
