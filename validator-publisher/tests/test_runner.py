@@ -1,7 +1,7 @@
 import asyncio
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -14,6 +14,7 @@ from starknet_py.transaction_errors import (
 from pragma_sdk.common.types.pair import Pair
 
 from validator_publisher import runner
+from validator_publisher.config import ValidatorConfig
 from validator_publisher.deployments import PAIR_SOURCES
 
 PAIRS = {Pair.from_tickers(*pair.split("/")) for pair in PAIR_SOURCES}
@@ -211,3 +212,79 @@ async def test_a_hanging_status_read_does_not_block_publishing():
     with patch.object(runner, "STATUS_READ_TIMEOUT_S", 0.01):
         await _push(pusher, base)
     base.assert_awaited_once()
+
+
+async def test_a_gated_cycle_counts_no_push_failure():
+    pusher, recorded = _pusher()
+    pusher.publisher_name = "0x1"
+    pusher._status = None
+    pusher.registry_status = AsyncMock(return_value="SUSPENDED")
+    pusher.consecutive_push_error = 3
+    await _push(pusher, AsyncMock(return_value=None))
+    assert (recorded.failures, pusher.consecutive_push_error) == ([], 3)
+
+
+async def test_an_active_start_logs_nothing(caplog):
+    caplog.set_level("INFO")
+    pusher = _gated(["ACTIVE"])
+    await _push(pusher, AsyncMock(return_value=None))
+    assert "Registry status" not in caplog.text
+
+
+async def test_the_source_whitelist_is_read_again_when_the_staker_is_active_again():
+    pusher = _gated(["NOT_BOUND", "ACTIVE"])
+    pusher._allowed_sources_at = 123.0
+    base = AsyncMock(return_value=None)
+    await _push(pusher, base)
+    assert pusher._allowed_sources_at == 123.0
+    await _push(pusher, base)
+    assert pusher._allowed_sources_at == 0.0
+
+
+class _Chain:
+    def __init__(self, status, bound):
+        self.status, self.bound = status, bound
+
+    async def publisher_status(self, staker):
+        return self.status
+
+    async def oracle_signer(self, staker):
+        return self.bound
+
+
+def _validator_config():
+    return ValidatorConfig(
+        schema_version=1,
+        network="sepolia",
+        rpc_url="http://node",
+        staker_address="0x1",
+        oracle_signer_address="0x2",
+        private_key="env:UNUSED",
+    )
+
+
+@pytest.mark.parametrize(
+    "status, bound, expected",
+    [
+        ("ACTIVE", 0x2, "ACTIVE"),
+        ("ACTIVE", 0x9, runner.SIGNER_REPLACED),
+        ("NOT_BOUND", 0, "NOT_BOUND"),
+    ],
+)
+async def test_the_gate_requires_this_client_signer_to_be_the_bound_one(
+    status, bound, expected
+):
+    gate = runner.registry_gate(_Chain(status, bound), _validator_config())
+    assert await gate() == expected
+
+
+def test_the_pusher_is_gated_on_the_registry():
+    metrics = MagicMock()
+    with patch.object(runner.PricePusher, "__init__", return_value=None):
+        pusher = runner.build_pusher(
+            _validator_config(), MagicMock(), _Chain("ACTIVE", 0x9), metrics, None
+        )
+    assert pusher.registry_status is not None
+    pusher._status = None
+    pusher.publisher_name = "0x1"
+    assert asyncio.run(pusher._publishing_allowed()) is False

@@ -167,6 +167,9 @@ def test_other_rpc_versions_still_warn():
             {"status": "NOT_BOUND", "bound": 0, "declared": 0x1},
             "waiting for the staker",
         ),
+        ({"status": "ACTIVE", "bound": 0x9}, "or rotate"),
+        ({"status": "SUSPENDED", "bound": 0x2}, "contact Pragma"),
+        ({"status": "PAUSED", "bound": 0}, "paused by Pragma"),
         ({"status": "ACTIVE", "bound": 0x2}, None),
     ],
 )

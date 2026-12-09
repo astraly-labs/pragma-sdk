@@ -179,8 +179,11 @@ class RecordingPusher(PricePusher):
                     "publishing until it is ACTIVE again. `pragma-validator status` "
                     "shows the next step."
                 )
-            elif self._status is not None:
-                logger.info("Registry status ACTIVE again: publishing resumes")
+            else:
+                if self._status is not None:
+                    logger.info("Registry status ACTIVE again: publishing resumes")
+                # a whitelist read while not ACTIVE may be empty: read it again
+                self._allowed_sources_at = 0.0
             self._status = status
         return status == STATUS_ACTIVE
 
@@ -315,6 +318,45 @@ class ValidatorMetrics:
             await asyncio.sleep(STATUS_REFRESH_S)
 
 
+SIGNER_REPLACED = "SIGNER_REPLACED"
+
+
+def registry_gate(
+    chain: PilotChain, config: ValidatorConfig
+) -> Callable[[], Awaitable[str]]:
+    """The staker's registry status, or SIGNER_REPLACED when the staker is ACTIVE
+    with another oracle signer: the Oracle only accepts the bound signer."""
+    staker = int(config.staker_address, 16)
+    signer = int(config.oracle_signer_address, 16)
+
+    async def read() -> str:
+        status = await chain.publisher_status(staker)
+        if status == STATUS_ACTIVE and await chain.oracle_signer(staker) != signer:
+            return SIGNER_REPLACED
+        return status
+
+    return read
+
+
+def build_pusher(
+    config: ValidatorConfig,
+    client: PragmaOnChainClient,
+    chain: PilotChain,
+    metrics: "ValidatorMetrics",
+    health_server: Optional[FastAPIHealthServer],
+) -> RecordingPusher:
+    return RecordingPusher(
+        client=client,
+        on_fee=metrics.record_tx_fee,
+        on_fee_unread=metrics.record_fee_unread,
+        on_failure=metrics.record_tx_failure,
+        on_successful_push=health_server.update_last_push if health_server else None,
+        publisher_name=config.staker_address,
+        rpc_urls=[config.rpc_url],
+        registry_status=registry_gate(chain, config),
+    )
+
+
 def config_hash(config: ValidatorConfig) -> str:
     """Identifies operators running the same settings, secrets excluded."""
     public = config.model_dump(exclude={"private_key", "rpc_url"})
@@ -339,23 +381,11 @@ async def run(config: ValidatorConfig) -> None:
         chain = build_chain(config)
         metrics = ValidatorMetrics(health_server, config)
         fetcher_client = await build_fetcher_client(config)
-        staker = int(config.staker_address, 16)
         allowed_sources = set(await chain.allowed_sources())
         if stop.is_set():
             return
 
-        pusher = RecordingPusher(
-            client=client,
-            on_fee=metrics.record_tx_fee,
-            on_fee_unread=metrics.record_fee_unread,
-            on_failure=metrics.record_tx_failure,
-            on_successful_push=health_server.update_last_push
-            if health_server
-            else None,
-            publisher_name=config.staker_address,
-            rpc_urls=[config.rpc_url],
-            registry_status=lambda: chain.publisher_status(staker),
-        )
+        pusher = build_pusher(config, client, chain, metrics, health_server)
         listener = PriceListener(
             request_handler=PublisherRequestHandler(client, config.staker_address),
             price_config=price_config,

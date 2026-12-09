@@ -236,7 +236,9 @@ Changes per release:
 ## 10. Revoke
 
 - **Oracle key suspected compromised:** `pragma-validator revoke -c /config/validator-publisher.yaml` (signed by the oracle signer), or `revoke_oracle_signer(<staker>)` signed by the staker from its wallet. Publishing stops at once. Register a new signer to resume.
-- **After a revocation:** the client logs `Registry status NOT_BOUND` once and stops publishing. A revocation also clears the signer's declaration, so run `pragma-validator register` again before the staker signs `bind_oracle_signer`; a bind without it fails with `Result::unwrap failed`. `pragma-validator status` prints the next step. The client resumes on its own once the bind lands, no restart needed.
+- **After a revocation:** the client logs `Registry status NOT_BOUND` once and stops publishing; `pragma-validator status` prints the next step. The previous bind consumed the signer's declaration, so run `pragma-validator register` again before the staker signs `bind_oracle_signer`, otherwise the bind reverts with `Signer not declared` (some wallets only show `Result::unwrap failed`).
+  - Same signer again, only if the revocation was not for a compromised key: the client resumes on its own once the bind lands.
+  - New signer: put its address and key in the config, run `register`, have the staker bind it, then restart. Until the restart, a client still on the old key logs `Registry status SIGNER_REPLACED` and publishes nothing.
 - **Automatic:** the registry stops accepting your entries if the staker:
   - sends an unstake intent;
   - is removed from staking;
