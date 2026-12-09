@@ -53,7 +53,7 @@ docs = [
 ]
 
 miden = [
-    "pm-publisher>=0.1.0a20",
+    "pm-publisher>=0.1.0a21",
 ]
 
 dev = [
