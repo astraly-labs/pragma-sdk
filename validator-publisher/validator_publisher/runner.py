@@ -8,7 +8,7 @@ import asyncio
 import hashlib
 import logging
 
-from typing import Callable, Iterable, List, Optional, Set, Tuple
+from typing import Awaitable, Callable, Iterable, List, Optional, Set, Tuple
 
 from prometheus_client import Counter, Gauge, Info
 
@@ -42,6 +42,7 @@ from validator_publisher import __version__
 from validator_publisher.chain import PilotChain
 from validator_publisher.config import ValidatorConfig
 from validator_publisher.deployments import PAIR_SOURCES
+from validator_publisher.feed import STATUS_ACTIVE
 from validator_publisher.source_coverage import CoverageOrchestrator
 
 logger = logging.getLogger(__name__)
@@ -51,6 +52,7 @@ POLLER_REFRESH_S = 5
 STATUS_REFRESH_S = 60
 MAX_SECONDS_WITHOUT_POLL = 300
 FEE_READ_TIMEOUT_S = 10
+STATUS_READ_TIMEOUT_S = 10
 
 
 def build_onchain_client(config: ValidatorConfig) -> PragmaOnChainClient:
@@ -137,12 +139,15 @@ class RecordingPusher(PricePusher):
         on_fee: Callable[[float], None],
         on_fee_unread: Callable[[], None],
         on_failure: Callable[[str], None],
+        registry_status: Optional[Callable[[], Awaitable[str]]] = None,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
         self.on_fee = on_fee
         self.on_fee_unread = on_fee_unread
         self.on_failure = on_failure
+        self.registry_status = registry_status
+        self._status: Optional[str] = None
         self._acceptance_error: Optional[BaseException] = None
         self._fee_reads: Set[asyncio.Task] = set()
 
@@ -153,7 +158,38 @@ class RecordingPusher(PricePusher):
             self._acceptance_error = e
             raise
 
+    async def _publishing_allowed(self) -> bool:
+        """Only an ACTIVE staker publishes; each status change is logged once.
+        A failed read never stops publishing."""
+        if self.registry_status is None:
+            return True
+        try:
+            status = await asyncio.wait_for(
+                self.registry_status(), STATUS_READ_TIMEOUT_S
+            )
+        except Exception as e:
+            logger.warning(
+                f"Could not read the registry status, publishing anyway: {e!r}"
+            )
+            return True
+        if status != self._status:
+            if status != STATUS_ACTIVE:
+                logger.warning(
+                    f"Registry status {status} for {self.publisher_name}: not "
+                    "publishing until it is ACTIVE again. `pragma-validator status` "
+                    "shows the next step."
+                )
+            else:
+                if self._status is not None:
+                    logger.info("Registry status ACTIVE again: publishing resumes")
+                # a whitelist read while not ACTIVE may be empty: read it again
+                self._allowed_sources_at = 0.0
+            self._status = status
+        return status == STATUS_ACTIVE
+
     async def update_price_feeds(self, entries: List[Entry]):
+        if entries and not await self._publishing_allowed():
+            return None
         errors = self.consecutive_push_error
         self._acceptance_error = None
         try:
@@ -282,6 +318,45 @@ class ValidatorMetrics:
             await asyncio.sleep(STATUS_REFRESH_S)
 
 
+SIGNER_REPLACED = "SIGNER_REPLACED"
+
+
+def registry_gate(
+    chain: PilotChain, config: ValidatorConfig
+) -> Callable[[], Awaitable[str]]:
+    """The staker's registry status, or SIGNER_REPLACED when the staker is ACTIVE
+    with another oracle signer: the Oracle only accepts the bound signer."""
+    staker = int(config.staker_address, 16)
+    signer = int(config.oracle_signer_address, 16)
+
+    async def read() -> str:
+        status = await chain.publisher_status(staker)
+        if status == STATUS_ACTIVE and await chain.oracle_signer(staker) != signer:
+            return SIGNER_REPLACED
+        return status
+
+    return read
+
+
+def build_pusher(
+    config: ValidatorConfig,
+    client: PragmaOnChainClient,
+    chain: PilotChain,
+    metrics: "ValidatorMetrics",
+    health_server: Optional[FastAPIHealthServer],
+) -> RecordingPusher:
+    return RecordingPusher(
+        client=client,
+        on_fee=metrics.record_tx_fee,
+        on_fee_unread=metrics.record_fee_unread,
+        on_failure=metrics.record_tx_failure,
+        on_successful_push=health_server.update_last_push if health_server else None,
+        publisher_name=config.staker_address,
+        rpc_urls=[config.rpc_url],
+        registry_status=registry_gate(chain, config),
+    )
+
+
 def config_hash(config: ValidatorConfig) -> str:
     """Identifies operators running the same settings, secrets excluded."""
     public = config.model_dump(exclude={"private_key", "rpc_url"})
@@ -310,17 +385,7 @@ async def run(config: ValidatorConfig) -> None:
         if stop.is_set():
             return
 
-        pusher = RecordingPusher(
-            client=client,
-            on_fee=metrics.record_tx_fee,
-            on_fee_unread=metrics.record_fee_unread,
-            on_failure=metrics.record_tx_failure,
-            on_successful_push=health_server.update_last_push
-            if health_server
-            else None,
-            publisher_name=config.staker_address,
-            rpc_urls=[config.rpc_url],
-        )
+        pusher = build_pusher(config, client, chain, metrics, health_server)
         listener = PriceListener(
             request_handler=PublisherRequestHandler(client, config.staker_address),
             price_config=price_config,

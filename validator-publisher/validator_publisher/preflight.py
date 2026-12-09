@@ -30,6 +30,15 @@ MAX_SYNC_LAG_BLOCKS = 10
 MAX_CLOCK_SKEW_S = 30
 MAX_REFERENCE_DEVIATION = 0.02
 STATUS_ACTIVE = "ACTIVE"
+NEXT_STEP = {
+    "PAUSED": "the pilot is paused by Pragma: wait until it resumes",
+    "SUSPENDED": "suspended by Pragma: contact Pragma",
+    "LOW_SELF_STAKE": "raise the staker's self-stake to the registry minimum",
+    "EXITING": "the staker is unstaking: it cannot publish",
+    "NOT_STAKER": "the staker address is not staking: check staker_address",
+    "KEY_REUSED": "the oracle signer is the operational or reward address: "
+    "revoke, then register a dedicated signer",
+}
 
 
 @dataclass(frozen=True)
@@ -166,9 +175,15 @@ async def check_registration(config: ValidatorConfig, chain: PilotChain) -> List
     bound = await chain.oracle_signer(staker)
     if status == STATUS_ACTIVE and bound == signer:
         return [_ok("registration", "active")]
+    if status == "PAUSED":
+        return [_fail("registration", NEXT_STEP["PAUSED"])]
     if bound not in (0, signer):
         return [
-            _fail("registration", f"staker is bound to another signer {hex(bound)}")
+            _fail(
+                "registration",
+                f"staker is bound to another signer {hex(bound)}: put that signer "
+                "and its key in the config, or rotate (runbook section 9)",
+            )
         ]
     if bound == 0:
         if await chain.declared_staker(signer) == staker:
@@ -176,7 +191,7 @@ async def check_registration(config: ValidatorConfig, chain: PilotChain) -> List
         return [
             _fail("registration", "not registered, run `pragma-validator register`")
         ]
-    return [_fail("registration", f"status {status}")]
+    return [_fail("registration", NEXT_STEP.get(status, f"status {status}"))]
 
 
 async def check_fetch(

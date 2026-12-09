@@ -190,7 +190,14 @@ async def test_not_a_staker_fails():
             "waiting for the staker",
         ),
         ({"status": "ACTIVE", "bound": 0x999}, "another signer"),
-        ({"status": "EXITING"}, "status EXITING"),
+        ({"status": "EXITING"}, "unstaking"),
+        ({"status": "SUSPENDED"}, "contact Pragma"),
+        ({"status": "LOW_SELF_STAKE"}, "raise the staker's self-stake"),
+        ({"status": "KEY_REUSED"}, "dedicated signer"),
+        ({"status": "NOT_STAKER"}, "check staker_address"),
+        ({"status": "PAUSED", "bound": 0}, "paused by Pragma"),
+        ({"status": "PAUSED"}, "paused by Pragma"),
+        ({"status": "WHATEVER"}, "status WHATEVER"),
     ],
 )
 async def test_registration_states(state, detail):
