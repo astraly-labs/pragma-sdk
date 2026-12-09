@@ -21,6 +21,7 @@ from validator_publisher.deployments import PILOT_PAIRS, get_deployment
 from validator_publisher.preflight import (
     Check,
     blocking_failures,
+    check_registration,
     check_signature,
     check_signer,
     check_staker,
@@ -253,6 +254,9 @@ def status(config_file: str):
         click.echo(f"signer:    {hex(await chain.oracle_signer(staker))}")
         click.echo(f"balance:   {await chain.strk_balance(signer) / 10**18:.2f} STRK")
         click.echo(f"config:    {runner.config_hash(config)}")
+        (registration,) = await check_registration(config, chain)
+        if not registration.ok:
+            click.echo(f"next:      {registration.detail}")
 
     asyncio.run(_run())
 

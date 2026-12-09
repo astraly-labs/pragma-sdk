@@ -157,3 +157,28 @@ def test_rpc_patch_version_warning_is_silenced():
 
 def test_other_rpc_versions_still_warn():
     assert len(_warn_with("0.9.0")) == 1
+
+
+@pytest.mark.parametrize(
+    "state, next_step",
+    [
+        ({"status": "NOT_BOUND", "bound": 0}, "run `pragma-validator register`"),
+        (
+            {"status": "NOT_BOUND", "bound": 0, "declared": 0x1},
+            "waiting for the staker",
+        ),
+        ({"status": "ACTIVE", "bound": 0x2}, None),
+    ],
+)
+def test_status_prints_the_next_registration_step(tmp_path, state, next_step):
+    from tests.test_preflight import FakeChain
+
+    path = tmp_path / "c.yaml"
+    CliRunner().invoke(cli.cli, ["init", "-o", str(path), *INIT_ARGS])
+    with patch.object(cli.runner, "build_chain", return_value=FakeChain(**state)):
+        result = CliRunner().invoke(cli.cli, ["status", "-c", str(path)])
+    assert result.exit_code == 0, result.output
+    if next_step is None:
+        assert "next:" not in result.output
+    else:
+        assert next_step in result.output

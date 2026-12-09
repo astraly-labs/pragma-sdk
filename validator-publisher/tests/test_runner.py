@@ -166,3 +166,36 @@ def test_balance_is_not_exported_before_the_first_read():
         )
         == 1.0
     )
+
+
+def _gated(statuses):
+    pusher, _ = _pusher()
+    pusher.publisher_name = "0x1"
+    pusher._status = None
+    pusher.registry_status = AsyncMock(side_effect=statuses)
+    return pusher
+
+
+async def test_a_staker_that_is_not_active_publishes_nothing_and_logs_once(caplog):
+    pusher = _gated(["NOT_BOUND", "NOT_BOUND"])
+    base = AsyncMock(return_value=None)
+    await _push(pusher, base)
+    await _push(pusher, base)
+    base.assert_not_awaited()
+    assert caplog.text.count("Registry status NOT_BOUND") == 1
+
+
+async def test_publishing_resumes_when_the_staker_is_active_again(caplog):
+    pusher = _gated(["NOT_BOUND", "ACTIVE"])
+    base = AsyncMock(return_value=None)
+    await _push(pusher, base)
+    await _push(pusher, base)
+    base.assert_awaited_once()
+    assert "publishing resumes" in caplog.text
+
+
+async def test_an_unreadable_status_does_not_stop_publishing():
+    pusher = _gated([TimeoutError("rpc down")])
+    base = AsyncMock(return_value=None)
+    await _push(pusher, base)
+    base.assert_awaited_once()

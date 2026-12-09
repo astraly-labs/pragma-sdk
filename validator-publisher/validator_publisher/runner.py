@@ -8,7 +8,7 @@ import asyncio
 import hashlib
 import logging
 
-from typing import Callable, Iterable, List, Optional, Set, Tuple
+from typing import Awaitable, Callable, Iterable, List, Optional, Set, Tuple
 
 from prometheus_client import Counter, Gauge, Info
 
@@ -42,6 +42,7 @@ from validator_publisher import __version__
 from validator_publisher.chain import PilotChain
 from validator_publisher.config import ValidatorConfig
 from validator_publisher.deployments import PAIR_SOURCES
+from validator_publisher.feed import STATUS_ACTIVE
 from validator_publisher.source_coverage import CoverageOrchestrator
 
 logger = logging.getLogger(__name__)
@@ -137,12 +138,15 @@ class RecordingPusher(PricePusher):
         on_fee: Callable[[float], None],
         on_fee_unread: Callable[[], None],
         on_failure: Callable[[str], None],
+        registry_status: Optional[Callable[[], Awaitable[str]]] = None,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
         self.on_fee = on_fee
         self.on_fee_unread = on_fee_unread
         self.on_failure = on_failure
+        self.registry_status = registry_status
+        self._status: Optional[str] = None
         self._acceptance_error: Optional[BaseException] = None
         self._fee_reads: Set[asyncio.Task] = set()
 
@@ -153,7 +157,33 @@ class RecordingPusher(PricePusher):
             self._acceptance_error = e
             raise
 
+    async def _publishing_allowed(self) -> bool:
+        """Only an ACTIVE staker publishes; each status change is logged once.
+        A failed read never stops publishing."""
+        if self.registry_status is None:
+            return True
+        try:
+            status = await self.registry_status()
+        except Exception as e:
+            logger.warning(
+                f"Could not read the registry status, publishing anyway: {e!r}"
+            )
+            return True
+        if status != self._status:
+            if status != STATUS_ACTIVE:
+                logger.warning(
+                    f"Registry status {status} for {self.publisher_name}: not "
+                    "publishing until it is ACTIVE again. `pragma-validator status` "
+                    "shows the next step."
+                )
+            elif self._status is not None:
+                logger.info("Registry status ACTIVE again: publishing resumes")
+            self._status = status
+        return status == STATUS_ACTIVE
+
     async def update_price_feeds(self, entries: List[Entry]):
+        if entries and not await self._publishing_allowed():
+            return None
         errors = self.consecutive_push_error
         self._acceptance_error = None
         try:
@@ -306,6 +336,7 @@ async def run(config: ValidatorConfig) -> None:
         chain = build_chain(config)
         metrics = ValidatorMetrics(health_server, config)
         fetcher_client = await build_fetcher_client(config)
+        staker = int(config.staker_address, 16)
         allowed_sources = set(await chain.allowed_sources())
         if stop.is_set():
             return
@@ -320,6 +351,7 @@ async def run(config: ValidatorConfig) -> None:
             else None,
             publisher_name=config.staker_address,
             rpc_urls=[config.rpc_url],
+            registry_status=lambda: chain.publisher_status(staker),
         )
         listener = PriceListener(
             request_handler=PublisherRequestHandler(client, config.staker_address),
