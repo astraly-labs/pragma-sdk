@@ -1,13 +1,15 @@
 # Built from the repository root:
 #   docker build -f validator-publisher/Dockerfile -t validator-publisher .
-FROM python:3.12.12-slim-bookworm AS base
+FROM ghcr.io/astral-sh/uv:0.9.5@sha256:f459f6f73a8c4ef5d69f4e6fbbdb8af751d6fa40ec34b39a1ab469acd6e289b7 AS uv
+
+FROM python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c AS base
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 
 FROM base AS builder
 
-COPY --from=ghcr.io/astral-sh/uv:0.9.5 /uv /bin/uv
+COPY --from=uv /uv /bin/uv
 RUN apt-get update && \
     apt-get install --no-install-recommends -y gcc libgmp3-dev && \
     rm -rf /var/lib/apt/lists/*
