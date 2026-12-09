@@ -7,30 +7,49 @@ on:
       - "validator-comparator-v*"
 
 permissions:
-  contents: write
-  packages: write
-  id-token: write
-  attestations: write
+  contents: read
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}/validator-comparator
+  # The build toolchain is pinned: the image is signed, so nothing it runs may move.
+  UV_VERSION: "0.9.30"
+  UV_SHA256: "8b3762374972daa7a74bbc6896cc73229ca69a07403dd9f9ea3805a51ffd7582" # uv-x86_64-unknown-linux-gnu.tar.gz
+  BINFMT_IMAGE: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 # latest, 2026-12-09
+  BUILDKIT_IMAGE: moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c # buildx-stable-1, 2026-12-09
+  SBOM_GENERATOR: docker/buildkit-syft-scanner@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430 # stable-1, 2026-12-09
 
 jobs:
-  release:
+  # Read-only: the tests run dependencies, so they get no write token.
+  test:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Check the tag matches the package version
+      - name: Check the tag matches the package version and a commit of the default branch
+        id: check
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           VERSION=$(grep -o '".*"' validator-comparator/validator_comparator/__init__.py | tr -d '"')
           if [ "${GITHUB_REF_NAME}" != "validator-comparator-v${VERSION}" ]; then
             echo "tag ${GITHUB_REF_NAME} does not match validator-comparator-v${VERSION}"
             exit 1
           fi
-          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" "origin/${DEFAULT_BRANCH}"; then
+            echo "tag ${GITHUB_REF_NAME} points to ${GITHUB_SHA}, which is not on ${DEFAULT_BRANCH}"
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
       - uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4.2.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          checksum: ${{ env.UV_SHA256 }}
 
       - name: Tests
         working-directory: validator-comparator
@@ -38,8 +57,28 @@ jobs:
           uv sync --frozen
           uv run poe test
 
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.test.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+        with:
+          image: ${{ env.BINFMT_IMAGE }}
+          platforms: arm64
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          driver-opts: image=${{ env.BUILDKIT_IMAGE }}
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
@@ -55,7 +94,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ env.IMAGE }}:${{ env.VERSION }}
-          sbom: true
+          attests: type=sbom,generator=${{ env.SBOM_GENERATOR }}
           provenance: mode=max
 
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
@@ -72,6 +111,7 @@ jobs:
       - name: GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           cat > notes.md <<EOF
@@ -79,11 +119,18 @@ jobs:
 
               ${IMAGE}@${DIGEST}
 
-          Verify the signature before deploying:
+          Built from commit ${GITHUB_SHA}. Verify the signature before deploying:
 
               cosign verify ${IMAGE}@${DIGEST} \\
                 --certificate-identity 'https://github.com/${{ github.repository }}/.github/workflows/validator-comparator-release.yml@refs/tags/${GITHUB_REF_NAME}' \\
+                --certificate-github-workflow-sha ${GITHUB_SHA} \\
                 --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+          Or with the GitHub CLI:
+
+              gh attestation verify oci://${IMAGE}@${DIGEST} --repo ${{ github.repository }} \\
+                --cert-identity 'https://github.com/${{ github.repository }}/.github/workflows/validator-comparator-release.yml@refs/tags/${GITHUB_REF_NAME}' \\
+                --source-digest ${GITHUB_SHA}
 
           Usage: validator-comparator/README.md.
           EOF

@@ -189,11 +189,12 @@ When the node is not a container on the same host, drop `--network pathfinder_ne
 
 Releases are tagged `validator-publisher-vX.Y.Z`. Each image is signed (cosign, keyless), with an SBOM and build provenance. Rollouts are staged: Pragma's validator first, then waves of operators. Upgrade when your wave is announced.
 
-1. Verify the new image's signature against the exact release Pragma announced, `X.Y.Z` below. Only install that release, never one older than the one you run: an older image is signed too.
+1. Verify the new image's signature against the exact release Pragma announced, `X.Y.Z` below, and the commit its release notes print, `<commit>`. Only install that release, never one older than the one you run: an older image is signed too.
 
    ```bash
    cosign verify ghcr.io/astraly-labs/pragma-sdk/validator-publisher@<digest> \
      --certificate-identity 'https://github.com/astraly-labs/pragma-sdk/.github/workflows/validator-publisher-release.yml@refs/tags/validator-publisher-vX.Y.Z' \
+     --certificate-github-workflow-sha <commit> \
      --certificate-oidc-issuer https://token.actions.githubusercontent.com
    ```
 
@@ -201,15 +202,18 @@ Releases are tagged `validator-publisher-vX.Y.Z`. Each image is signed (cosign, 
 
    ```bash
    gh attestation verify oci://ghcr.io/astraly-labs/pragma-sdk/validator-publisher@<digest> --repo astraly-labs/pragma-sdk \
-     --cert-identity 'https://github.com/astraly-labs/pragma-sdk/.github/workflows/validator-publisher-release.yml@refs/tags/validator-publisher-vX.Y.Z' && echo verified
+     --cert-identity 'https://github.com/astraly-labs/pragma-sdk/.github/workflows/validator-publisher-release.yml@refs/tags/validator-publisher-vX.Y.Z' \
+     --source-digest <commit> && echo verified
    ```
+
+   Releases before 0.1.5 print no commit: drop the commit flag for them.
 
    Success is exit code 0. Outside an interactive terminal `gh` prints nothing on success, hence the `echo`.
 2. Run `preflight` with the new image.
 3. Replace the digest in your compose file and run `docker compose up -d validator-publisher`.
 4. Check `/ready` and `status`.
 
-Rollback: put the previous digest back and run `docker compose up -d validator-publisher`. Config files stay compatible with the previous release, and no on-chain action is needed.
+Rollback: verify the previous digest against its own release (step 1 with that release's version and commit), put it back and run `docker compose up -d validator-publisher`. Config files stay compatible with the previous release, and no on-chain action is needed.
 
 Changes per release:
 

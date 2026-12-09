@@ -1,0 +1,53 @@
+name: Validator images
+
+# Builds the release images on every change to them, without pushing: the release
+# workflows only run on a tag, so this is the only check before a release.
+on:
+  pull_request:
+    paths:
+      - "validator-publisher/**"
+      - "validator-comparator/**"
+      - "pragma-sdk/**"
+      - "pragma-utils/**"
+      - "price-pusher/**"
+      - ".github/workflows/validator-*.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [validator-publisher, validator-comparator]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Read the pinned toolchain of the release workflow
+        run: |
+          for key in BINFMT_IMAGE BUILDKIT_IMAGE SBOM_GENERATOR; do
+            value=$(sed -n "s/^  ${key}: \([^ ]*\).*/\1/p" ".github/workflows/${{ matrix.component }}-release.yml")
+            test -n "$value"
+            echo "${key}=${value}" >> "$GITHUB_ENV"
+          done
+
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+        with:
+          image: ${{ env.BINFMT_IMAGE }}
+          platforms: arm64
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          driver-opts: image=${{ env.BUILDKIT_IMAGE }}
+
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: ${{ matrix.component }}/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: false
+          attests: type=sbom,generator=${{ env.SBOM_GENERATOR }}
+          provenance: mode=max

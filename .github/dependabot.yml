@@ -5,9 +5,11 @@ updates:
     directory: "/"
     schedule:
       interval: monthly
+    # Minor and patch bumps are grouped; a major bump of the signing toolchain comes alone.
     groups:
       actions:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
 
   - package-ecosystem: docker
     directories:
