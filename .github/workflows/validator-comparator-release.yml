@@ -19,7 +19,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Check the tag matches the package version
         run: |
@@ -30,7 +30,7 @@ jobs:
           fi
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
 
-      - uses: astral-sh/setup-uv@v4
+      - uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4.2.0
 
       - name: Tests
         working-directory: validator-comparator
@@ -38,9 +38,9 @@ jobs:
           uv sync --frozen
           uv run poe test
 
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -48,7 +48,7 @@ jobs:
 
       - name: Build and push
         id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: validator-comparator/Dockerfile
@@ -58,12 +58,12 @@ jobs:
           sbom: true
           provenance: mode=max
 
-      - uses: sigstore/cosign-installer@v3
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
 
       - name: Sign the image (keyless)
         run: cosign sign --yes "${IMAGE}@${{ steps.build.outputs.digest }}"
 
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.build.outputs.digest }}
@@ -82,7 +82,7 @@ jobs:
           Verify the signature before deploying:
 
               cosign verify ${IMAGE}@${DIGEST} \\
-                --certificate-identity-regexp '^https://github.com/${{ github.repository }}/.github/workflows/validator-comparator-release.yml@refs/tags/validator-comparator-v' \\
+                --certificate-identity 'https://github.com/${{ github.repository }}/.github/workflows/validator-comparator-release.yml@refs/tags/${GITHUB_REF_NAME}' \\
                 --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
           Usage: validator-comparator/README.md.

@@ -189,18 +189,19 @@ When the node is not a container on the same host, drop `--network pathfinder_ne
 
 Releases are tagged `validator-publisher-vX.Y.Z`. Each image is signed (cosign, keyless), with an SBOM and build provenance. Rollouts are staged: Pragma's validator first, then waves of operators. Upgrade when your wave is announced.
 
-1. Verify the new image's signature:
+1. Verify the new image's signature against the exact release Pragma announced, `X.Y.Z` below. Only install that release, never one older than the one you run: an older image is signed too.
 
    ```bash
    cosign verify ghcr.io/astraly-labs/pragma-sdk/validator-publisher@<digest> \
-     --certificate-identity-regexp '^https://github.com/astraly-labs/pragma-sdk/.github/workflows/validator-publisher-release.yml@refs/tags/validator-publisher-v' \
+     --certificate-identity 'https://github.com/astraly-labs/pragma-sdk/.github/workflows/validator-publisher-release.yml@refs/tags/validator-publisher-vX.Y.Z' \
      --certificate-oidc-issuer https://token.actions.githubusercontent.com
    ```
 
    It prints the verified claims and exits with 0. Without cosign, the GitHub CLI checks the build provenance:
 
    ```bash
-   gh attestation verify oci://ghcr.io/astraly-labs/pragma-sdk/validator-publisher@<digest> --repo astraly-labs/pragma-sdk && echo verified
+   gh attestation verify oci://ghcr.io/astraly-labs/pragma-sdk/validator-publisher@<digest> --repo astraly-labs/pragma-sdk \
+     --cert-identity 'https://github.com/astraly-labs/pragma-sdk/.github/workflows/validator-publisher-release.yml@refs/tags/validator-publisher-vX.Y.Z' && echo verified
    ```
 
    Success is exit code 0. Outside an interactive terminal `gh` prints nothing on success, hence the `echo`.
@@ -216,7 +217,7 @@ Changes per release:
 - **0.1.2**: `feed-status` counts only the sources that quote each pair, markets published by a strict majority of operators, and requires 3 operators. `validator_publisher_pair_sources{pair}` and `preflight` count the same sources. The publisher only runs the fetchers of those markets, so DefiLlama and other non-market sources are no longer fetched. `feed-status` retries RPC errors and exits with 2 when it cannot read the feed. Metric `validator_publisher_last_tx_fee_strk`, alerts `ValidatorPublisherHighTxFee` and `ValidatorPublisherBalanceRunningOut`, balance alerts at 150 and 35 STRK: reload `deploy/alerts.rules.yml`. Config: `min_signer_balance_strk` now defaults to 150; files written by `init` before 0.1.2 contain `min_signer_balance_strk: 50`, set it to 150.
 - **0.1.3**: `feed-status` gives one vote per approved operator (the median of its own markets, with at least 4 of them) and takes the median of the votes, with at least 3 voters; columns `voters`, `non-voting` and `unapproved` replace `operators` and `minority`, and `--min-voters` replaces `--min-operators`. `preflight`, `register` and `rotate` check that the signer account validates this key's signature. `init` writes the config with mode 600. Config errors no longer echo values. Metrics `validator_publisher_tx_failures_total{reason}`, `validator_publisher_tx_fee_strk_total`, `validator_publisher_tx_fee_unread_total`, `validator_publisher_status_refresh_failures_total`; the balance is exported only once read. Alerts `ValidatorPublisherTxFailures`, `ValidatorPublisherTxFeeUnread`, `ValidatorPublisherBalanceUnknown`, `ValidatorPublisherStatusStale`: reload `deploy/alerts.rules.yml`. Config: `evm_rpc_urls` is ignored, remove it; `contracts` is refused on mainnet.
 - **0.1.4**: Sepolia only: `feed-status` also counts the four Pragma test operators of the multi-operator run. No config, metric or alert change.
-- **0.1.5**: Sepolia only: the four test operators of the multi-operator run are removed again, so the approved list is the one of 0.1.3. No config, metric or alert change.
+- **0.1.5**: Sepolia only: the four test operators of the multi-operator run are removed again, so the approved list is the one of 0.1.3. Release actions and the base image pinned by digest; signatures are verified against the exact release (section 8, step 1). No config, metric or alert change.
 
 ## 9. Rotate the oracle signer
 
