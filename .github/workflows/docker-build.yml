@@ -50,7 +50,7 @@ jobs:
 
       - name: Build and push pragma-sdk
         if: matrix.package == 'pragma-sdk'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7.4.0
         with:
           context: .
           file: ./${{ matrix.package }}/Dockerfile
@@ -64,7 +64,7 @@ jobs:
 
       - name: Build and push other packages
         if: matrix.package != 'pragma-sdk'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7.4.0
         with:
           context: .
           file: ./${{ matrix.package }}/Dockerfile

@@ -33,7 +33,7 @@ jobs:
           echo $PACKAGE_VERSION
       - name: Build Docker Image
         id: docker_build
-        uses: docker/build-push-action@v4.2.1
+        uses: docker/build-push-action@v7.4.0
         with:
           context: .
           file: ./${{ matrix.package }}/Dockerfile
