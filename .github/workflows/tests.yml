@@ -27,7 +27,7 @@ jobs:
           ]
       fail-fast: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: "true"
       - uses: astral-sh/setup-uv@v4
